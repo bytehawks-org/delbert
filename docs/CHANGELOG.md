@@ -2,6 +2,10 @@
 
 ## 2026-12-07
 
+### Phase 1b
+- **Orphans:** a `block_in_file` block (with its markers) and a `mount` (unmounted, fstab line removed) that leave the policy are removed like files; `keep_if_absent_in_policy` keeps them; a busy filesystem fails the removal and is retried next cycle.
+- **Paging and filters:** `GET .../policies` (by name), `GET .../policies/{name}/versions` and `GET /v1/content/sources/{name}/snapshots` (newest first, by number) take `limit`/`after` and answer `X-Next-After`; agents filter by `group` and `compliant`, policies by `active`. The paging parameters were documented as path parameters in the OpenAPI document; they are query parameters now (`web/openapi.json` and the client regenerated). The console follows the cursor to the end of the lists it shows whole.
+
 ### Plan
 - [CERTIFICATES.md](CERTIFICATES.md): design of secrets v2 and of delegated certificate issuance (ACME on the agent, certbot watched by `tls_watch`, central issuance), with no public CA in Delbert.
 - [PLAN.md](PLAN.md): phase 1b closes every open S/M item; phase 2.8 for secrets and certificates.

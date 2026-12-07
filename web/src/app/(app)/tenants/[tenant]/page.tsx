@@ -11,7 +11,7 @@ import { TenantArchive } from "@/components/tenant-archive";
 import { AgentsTable } from "@/components/agents-table";
 import { Badge, Card, Cell, Notice, PageHeader, Row, Table } from "@/components/ui";
 import { core } from "@/lib/core";
-import { stamp, unwrap } from "@/lib/data";
+import { PAGE, stamp, unwrap, unwrapAll } from "@/lib/data";
 import { requireMe } from "@/lib/me";
 import { can, canGlobal } from "@/lib/perm";
 
@@ -30,8 +30,8 @@ export default async function Tenant({ params }: Props) {
   const api = core(token);
   const p = { params: { path: { tenant } } };
   const [agents, policies, artifacts, secrets, keys, assignments, settings, roles, variables] = await Promise.all([
-    api.GET("/v1/tenants/{tenant}/agents", p),
-    api.GET("/v1/tenants/{tenant}/policies", p),
+    unwrapAll((after) => api.GET("/v1/tenants/{tenant}/agents", { params: { path: { tenant }, query: { limit: PAGE, after } } })),
+    unwrapAll((after) => api.GET("/v1/tenants/{tenant}/policies", { params: { path: { tenant }, query: { limit: PAGE, after } } })),
     api.GET("/v1/tenants/{tenant}/artifacts", p),
     api.GET("/v1/tenants/{tenant}/secrets", p),
     api.GET("/v1/tenants/{tenant}/enrollment-keys", p),
@@ -40,7 +40,7 @@ export default async function Tenant({ params }: Props) {
     api.GET("/v1/roles"),
     api.GET("/v1/tenants/{tenant}/variables", p),
   ]);
-  const [a, pol, art, sec, ek] = [unwrap(agents), unwrap(policies), unwrap(artifacts), unwrap(secrets), unwrap(keys)];
+  const [a, pol, art, sec, ek] = [agents, policies, unwrap(artifacts), unwrap(secrets), unwrap(keys)];
   const [asg, cfg, rl, vars] = [unwrap(assignments), unwrap(settings), unwrap(roles), unwrap(variables)];
   const now = Math.floor(Date.now() / 1000);
   const denied = <Notice>{t("denied")}</Notice>;

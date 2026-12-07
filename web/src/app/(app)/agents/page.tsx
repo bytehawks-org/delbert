@@ -4,7 +4,7 @@ import { getTranslations } from "next-intl/server";
 import { AgentsTable } from "@/components/agents-table";
 import { PageHeader } from "@/components/ui";
 import { core } from "@/lib/core";
-import { unwrap } from "@/lib/data";
+import { PAGE, unwrap, unwrapAll } from "@/lib/data";
 import { requireMe } from "@/lib/me";
 
 type Props = { searchParams: Promise<{ state?: string }> };
@@ -21,7 +21,9 @@ export default async function Agents({ searchParams }: Props) {
   const tenants = unwrap(await api.GET("/v1/tenants")) ?? [];
   const all = (
     await Promise.all(
-      tenants.map(async (x) => (unwrap(await api.GET("/v1/tenants/{tenant}/agents", { params: { path: { tenant: x.name } } })) ?? []).map((a) => ({ ...a, tenant: x.name }))),
+      tenants.map(async (x) =>
+        ((await unwrapAll((after) => api.GET("/v1/tenants/{tenant}/agents", { params: { path: { tenant: x.name }, query: { limit: PAGE, after } } }))) ?? []).map((a) => ({ ...a, tenant: x.name })),
+      ),
     )
   ).flat();
   const shown = all.filter((a) => (state === "compliant" ? a.compliant === true : state === "attention" ? a.compliant !== true : true));

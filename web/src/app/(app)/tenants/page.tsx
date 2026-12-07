@@ -3,7 +3,7 @@ import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { Cell, PageHeader, Row, Table } from "@/components/ui";
 import { core } from "@/lib/core";
-import { unwrap } from "@/lib/data";
+import { PAGE, unwrap, unwrapAll } from "@/lib/data";
 import { TenantCreate } from "@/components/tenant-create";
 import { requireMe } from "@/lib/me";
 import { canGlobal } from "@/lib/perm";
@@ -19,9 +19,12 @@ export default async function Tenants() {
   const tenants = unwrap(await api.GET("/v1/tenants")) ?? [];
   const rows = await Promise.all(
     tenants.map(async (x) => {
-      const params = { params: { path: { tenant: x.name } } };
-      const [agents, policies] = await Promise.all([api.GET("/v1/tenants/{tenant}/agents", params), api.GET("/v1/tenants/{tenant}/policies", params)]);
-      return { ...x, agents: unwrap(agents)?.length ?? 0, policies: unwrap(policies)?.length ?? 0 };
+      const params = (after: string | undefined) => ({ params: { path: { tenant: x.name }, query: { limit: PAGE, after } } });
+      const [agents, policies] = await Promise.all([
+        unwrapAll((after) => api.GET("/v1/tenants/{tenant}/agents", params(after))),
+        unwrapAll((after) => api.GET("/v1/tenants/{tenant}/policies", params(after))),
+      ]);
+      return { ...x, agents: agents?.length ?? 0, policies: policies?.length ?? 0 };
     }),
   );
   return (

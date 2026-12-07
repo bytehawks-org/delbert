@@ -716,6 +716,30 @@
         }
       }
     },
+    "/v1/ca": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "The CA certificates of this installation (PEM). Public on purpose: a certificate is not a\nsecret, and a new agent that has only a fingerprint (`--ca-sha256`) fetches it here before it\ncan trust this server; it accepts only the certificate whose SHA-256 matches.",
+        "operationId": "ca_certificate",
+        "responses": {
+          "200": {
+            "description": "PEM bundle of the CA certificates",
+            "content": {
+              "application/x-pem-file": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No CA configured"
+          }
+        }
+      }
+    },
     "/v1/content/sources": {
       "get": {
         "tags": [
@@ -1067,11 +1091,40 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most rows to return (1 to 10000; default 10000).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Return the rows older (lower number) than this one.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "",
+            "description": "Newest first; 200 per page unless `limit` says otherwise",
+            "headers": {
+              "x-next-after": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "description": "Present when older snapshots exist: pass it as `after`"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2723,11 +2776,56 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most rows to return (1 to 10000; default 10000).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Return the rows whose name sorts after this one.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "description": "Only agents in this group.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "compliant",
+            "in": "query",
+            "description": "Only agents whose last report was compliant (`true`) or not (`false`); agents that never\nreported match neither.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "",
+            "headers": {
+              "x-next-after": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Present when more agents exist: pass it as `after`"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3658,11 +3756,47 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most rows to return (1 to 10000; default 10000).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Return the rows whose name sorts after this one.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "active",
+            "in": "query",
+            "description": "Only active (`true`) or inactive (`false`) policies.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "",
+            "headers": {
+              "x-next-after": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Present when more policies exist: pass it as `after`"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3894,11 +4028,40 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most rows to return (1 to 10000; default 10000).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Return the rows older (lower number) than this one.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "",
+            "description": "Newest first",
+            "headers": {
+              "x-next-after": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "description": "Present when older versions exist: pass it as `after`"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6244,6 +6407,13 @@
             "type": "integer",
             "format": "int64",
             "description": "Version a save would create."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The warnings a save would return (see `PolicyVersionOut.warnings`)."
           }
         }
       },
@@ -6319,6 +6489,13 @@
           "version": {
             "type": "integer",
             "format": "int64"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Things worth a look that do not stop the save: variables a template or a `when` uses and\na targeted agent would not have (they may be defined later; until then the resource fails\non that agent). Empty when there is nothing to say."
           }
         }
       },

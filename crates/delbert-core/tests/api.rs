@@ -289,3 +289,51 @@ async fn the_agents_list_is_paged_by_name_and_never_unbounded(pool: PgPool) {
     assert_eq!(names(&c.call("GET", "/v1/tenants/acme/agents?limit=0", None).await.1), vec!["app-01".to_string()]);
     assert_eq!(names(&c.call("GET", "/v1/tenants/acme/agents?limit=999999&after=web-02", None).await.1), vec!["web-03".to_string()]);
 }
+
+#[sqlx::test]
+async fn policies_and_versions_are_paged_and_lists_take_filters(pool: PgPool) {
+    let c = admin_client(state(pool, vec![Strategy::Error], None)).await;
+    assert_eq!(c.call("POST", "/v1/tenants", Some(json!({ "name": "acme" }))).await.0, StatusCode::CREATED);
+    for (name, groups) in [("web-01", json!(["web"])), ("db-01", json!(["db"])), ("web-02", json!(["web", "edge"]))] {
+        assert_eq!(c.call("POST", "/v1/tenants/acme/agents", Some(json!({ "name": name, "groups": groups }))).await.0, StatusCode::CREATED);
+    }
+    let names = |v: &Value| v.as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(names(&c.call("GET", "/v1/tenants/acme/agents?group=web", None).await.1), vec!["web-01".to_string(), "web-02".into()]);
+    assert_eq!(names(&c.call("GET", "/v1/tenants/acme/agents?group=edge&limit=1", None).await.1), vec!["web-02".to_string()]);
+    // Nobody reported yet: neither compliant nor non-compliant.
+    assert!(names(&c.call("GET", "/v1/tenants/acme/agents?compliant=true", None).await.1).is_empty());
+
+    let policy = |name: &str, path: &str| json!({ "yaml": format!("apiVersion: delbert/v1\nkind: Policy\nmetadata: {{ name: {name}, tenant: acme }}\nspec:\n  resources:\n    - id: f\n      file: {{ path: {path} }}\n") });
+    for name in ["c", "a", "b"] {
+        assert_eq!(c.call("POST", "/v1/tenants/acme/policies", Some(policy(name, "/etc/x"))).await.0, StatusCode::CREATED);
+    }
+    let (s, page, next) = c.get_with_header("/v1/tenants/acme/policies?limit=2", "x-next-after").await;
+    assert_eq!((s, names(&page), next.as_deref()), (StatusCode::OK, vec!["a".to_string(), "b".into()], Some("b")));
+    let (_, page, next) = c.get_with_header("/v1/tenants/acme/policies?limit=2&after=b", "x-next-after").await;
+    assert_eq!((names(&page), next), (vec!["c".to_string()], None));
+    assert_eq!(names(&c.call("GET", "/v1/tenants/acme/policies?active=false", None).await.1), Vec::<String>::new());
+
+    // Five versions of `a`, newest first, two per page.
+    for i in 2..=5 {
+        assert_eq!(c.call("POST", "/v1/tenants/acme/policies", Some(policy("a", &format!("/etc/v{i}")))).await.0, StatusCode::CREATED);
+    }
+    let versions = |v: &Value| v.as_array().unwrap().iter().map(|x| x["version"].as_i64().unwrap()).collect::<Vec<_>>();
+    let (_, all, next) = c.get_with_header("/v1/tenants/acme/policies/a/versions", "x-next-after").await;
+    assert_eq!((versions(&all), next), (vec![5, 4, 3, 2, 1], None));
+    let (mut seen, mut after) = (Vec::new(), None::<String>);
+    loop {
+        let uri = format!("/v1/tenants/acme/policies/a/versions?limit=2{}", after.as_deref().map(|a| format!("&after={a}")).unwrap_or_default());
+        let (s, page, next) = c.get_with_header(&uri, "x-next-after").await;
+        assert_eq!(s, StatusCode::OK);
+        seen.extend(versions(&page));
+        match next {
+            Some(n) => after = Some(n),
+            None => break,
+        }
+    }
+    assert_eq!(seen, vec![5, 4, 3, 2, 1]);
+    // Past the end: an empty page of an existing policy, a 404 for a missing one.
+    let (s, empty) = c.call("GET", "/v1/tenants/acme/policies/a/versions?after=1", None).await;
+    assert_eq!((s, empty), (StatusCode::OK, json!([])));
+    assert_eq!(c.call("GET", "/v1/tenants/acme/policies/nope/versions", None).await.0, StatusCode::NOT_FOUND);
+}

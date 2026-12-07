@@ -114,24 +114,37 @@ pub struct Comment {
 }
 
 #[utoipa::path(get, path = "/v1/tenants/{tenant}/policies/{name}/versions", tag = "policies", security(("bearer" = [])),
-    params(("tenant" = String, Path), ("name" = String, Path)), responses((status = 200, body = Vec<VersionOut>), (status = 404)))]
-pub async fn list_versions(State(st): State<AppState>, Authn(user): Authn, Path((tenant, name)): Path<(String, String)>) -> ApiResult<Json<Vec<VersionOut>>> {
+    params(("tenant" = String, Path), ("name" = String, Path), crate::api::SeqPage),
+    responses((status = 200, description = "Newest first", body = Vec<VersionOut>, headers(("x-next-after" = i64, description = "Present when older versions exist: pass it as `after`"))), (status = 404)))]
+pub async fn list_versions(
+    State(st): State<AppState>,
+    Authn(user): Authn,
+    Path((tenant, name)): Path<(String, String)>,
+    axum::extract::Query(page): axum::extract::Query<crate::api::SeqPage>,
+) -> ApiResult<(axum::http::HeaderMap, Json<Vec<VersionOut>>)> {
     let tid = user.tenant(&st.pool, &tenant, "policies:read").await?;
     let rows: Vec<(i64, String, i64, Option<String>, bool)> = sqlx::query_as(
         "SELECT v.version, v.created_by, (EXTRACT(EPOCH FROM v.created_at))::bigint, \
            (SELECT e.event FROM policy_version_events e WHERE e.policy_id = v.policy_id AND e.version = v.version \
             AND e.event IN ('submitted', 'approved', 'rejected') ORDER BY e.id DESC LIMIT 1), \
            COALESCE(p.active_version = v.version, false) \
-         FROM policies p JOIN policy_versions v ON v.policy_id = p.id WHERE p.tenant_id = $1 AND p.name = $2 ORDER BY v.version DESC",
+         FROM policies p JOIN policy_versions v ON v.policy_id = p.id WHERE p.tenant_id = $1 AND p.name = $2 AND v.version < $3 ORDER BY v.version DESC LIMIT $4",
     )
     .bind(tid)
     .bind(&name)
+    .bind(page.below())
+    .bind(page.limit() + 1)
     .fetch_all(&st.pool)
     .await?;
     if rows.is_empty() {
-        return Err(ApiError(StatusCode::NOT_FOUND, "policy not found".into()));
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM policies WHERE tenant_id = $1 AND name = $2)").bind(tid).bind(&name).fetch_one(&st.pool).await?;
+        if !exists {
+            return Err(ApiError(StatusCode::NOT_FOUND, "policy not found".into()));
+        }
     }
-    Ok(Json(rows.into_iter().map(version_out).collect()))
+    let mut out: Vec<VersionOut> = rows.into_iter().map(version_out).collect();
+    let headers = page.cut(&mut out, |v| v.version);
+    Ok((headers, Json(out)))
 }
 
 fn version_out((version, created_by, created_at, state, active): (i64, String, i64, Option<String>, bool)) -> VersionOut {

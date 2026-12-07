@@ -14,6 +14,28 @@ export function unwrap<T>({ data, response }: Result<T>): T | null {
   throw new Error(`Core answered ${response.status}`);
 }
 
+/** Rows per request when the console follows a paged list to its end. */
+export const PAGE = 1000;
+
+/**
+ * Follows `X-Next-After` until the last page of a keyset-paged list (agents, policies): the Core
+ * never returns an unbounded list, so a view that shows the whole list asks page by page.
+ * `null` as in [`unwrap`] when the role does not cover the list.
+ */
+export async function unwrapAll<T>(page: (after: string | undefined) => Promise<Result<T[]>>): Promise<T[] | null> {
+  const out: T[] = [];
+  let after: string | undefined;
+  for (;;) {
+    const result = await page(after);
+    const rows = unwrap(result);
+    if (rows === null) return null;
+    out.push(...rows);
+    const next = result.response.headers.get("x-next-after");
+    if (!next || next === after) return out;
+    after = next;
+  }
+}
+
 /** Epoch seconds (or microseconds) to a short local-neutral timestamp, server side, in UTC. */
 export function stamp(value: number | null | undefined, unit: "s" | "us" = "s"): string {
   if (value == null) return "—";

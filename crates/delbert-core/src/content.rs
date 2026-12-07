@@ -997,13 +997,29 @@ pub struct SnapshotDetail {
     pub changes: Vec<ChangeOut>,
 }
 
-#[utoipa::path(get, path = "/v1/content/sources/{name}/snapshots", tag = "content", security(("bearer" = [])), params(("name" = String, Path)),
-    responses((status = 200, body = Vec<SnapshotOut>), (status = 404)))]
-pub async fn list_snapshots(State(st): State<AppState>, Authn(user): Authn, Path(name): Path<String>) -> ApiResult<Json<Vec<SnapshotOut>>> {
+#[utoipa::path(get, path = "/v1/content/sources/{name}/snapshots", tag = "content", security(("bearer" = [])), params(("name" = String, Path), crate::api::SeqPage),
+    responses((status = 200, description = "Newest first; 200 per page unless `limit` says otherwise", body = Vec<SnapshotOut>, headers(("x-next-after" = i64, description = "Present when older snapshots exist: pass it as `after`"))), (status = 404)))]
+pub async fn list_snapshots(
+    State(st): State<AppState>,
+    Authn(user): Authn,
+    Path(name): Path<String>,
+    axum::extract::Query(mut page): axum::extract::Query<crate::api::SeqPage>,
+) -> ApiResult<(axum::http::HeaderMap, Json<Vec<SnapshotOut>>)> {
     let s = load(&st, &name).await?;
     authorize(&user, "content:read", s.tenant_id)?;
-    let rows: Vec<(i64, String, String, Option<String>, String, i64)> = sqlx::query_as("SELECT id, revision, status, error, actor, (EXTRACT(EPOCH FROM created_at))::bigint FROM content_snapshots WHERE source_id = $1 ORDER BY id DESC LIMIT 200").bind(s.id).fetch_all(&st.pool).await?;
-    Ok(Json(rows.into_iter().map(|(id, revision, status, error, actor, created_at)| SnapshotOut { id, revision, status, error, actor, created_at }).collect()))
+    // A sync every few minutes makes this the fastest-growing history: one page by default.
+    page.limit = Some(page.limit.unwrap_or(200));
+    let rows: Vec<(i64, String, String, Option<String>, String, i64)> = sqlx::query_as(
+        "SELECT id, revision, status, error, actor, (EXTRACT(EPOCH FROM created_at))::bigint FROM content_snapshots WHERE source_id = $1 AND id < $2 ORDER BY id DESC LIMIT $3",
+    )
+    .bind(s.id)
+    .bind(page.below())
+    .bind(page.limit() + 1)
+    .fetch_all(&st.pool)
+    .await?;
+    let mut out: Vec<SnapshotOut> = rows.into_iter().map(|(id, revision, status, error, actor, created_at)| SnapshotOut { id, revision, status, error, actor, created_at }).collect();
+    let headers = page.cut(&mut out, |x| x.id);
+    Ok((headers, Json(out)))
 }
 
 #[utoipa::path(get, path = "/v1/content/sources/{name}/snapshots/{id}", tag = "content", security(("bearer" = [])), params(("name" = String, Path), ("id" = i64, Path)),

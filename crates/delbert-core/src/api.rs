@@ -558,6 +558,7 @@ pub async fn create_agent(State(st): State<AppState>, Authn(user): Authn, Path(t
 /// is [`Page::MAX`]. When more rows exist the response carries `X-Next-After`, the value to pass
 /// as `after`; the body stays a plain array, so a client that does not page keeps working.
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct Page {
     /// Most rows to return (1 to 10000; default 10000).
     pub limit: Option<i64>,
@@ -587,20 +588,76 @@ impl Page {
     }
 }
 
+/// Keyset paging of a history, newest first, by a number that only grows (a version, an id):
+/// `?limit=50&after=<last number of the previous page>` returns the rows *older* than `after`.
+/// Without `limit` the cap is [`Page::MAX`]; `X-Next-After` says where the next page starts.
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SeqPage {
+    /// Most rows to return (1 to 10000; default 10000).
+    pub limit: Option<i64>,
+    /// Return the rows older (lower number) than this one.
+    pub after: Option<i64>,
+}
+
+impl SeqPage {
+    pub fn limit(&self) -> i64 {
+        self.limit.unwrap_or(Page::MAX).clamp(1, Page::MAX)
+    }
+
+    /// Upper bound (exclusive) for the query: `i64::MAX` on the first page.
+    pub fn below(&self) -> i64 {
+        self.after.unwrap_or(i64::MAX)
+    }
+
+    /// Cut `rows` (fetched with `limit() + 1`) to the page and say where the next one starts.
+    pub fn cut<T>(&self, rows: &mut Vec<T>, seq: impl Fn(&T) -> i64) -> axum::http::HeaderMap {
+        let mut headers = axum::http::HeaderMap::new();
+        if rows.len() as i64 > self.limit() {
+            rows.truncate(self.limit() as usize);
+            if let Some(last) = rows.last() {
+                headers.insert(Page::NEXT_HEADER, axum::http::HeaderValue::from(seq(last)));
+            }
+        }
+        headers
+    }
+}
+
+/// Filters of the agents list.
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AgentFilter {
+    /// Only agents in this group.
+    pub group: Option<String>,
+    /// Only agents whose last report was compliant (`true`) or not (`false`); agents that never
+    /// reported match neither.
+    pub compliant: Option<bool>,
+}
+
 #[utoipa::path(get, path = "/v1/tenants/{tenant}/agents", tag = "agents", security(("bearer" = [])),
-    params(("tenant" = String, Path), Page), responses((status = 200, body = Vec<AgentOut>, headers(("x-next-after" = String, description = "Present when more agents exist: pass it as `after`"))), (status = 404)))]
-pub async fn list_agents(State(st): State<AppState>, Authn(user): Authn, Path(tenant): Path<String>, axum::extract::Query(page): axum::extract::Query<Page>) -> ApiResult<(axum::http::HeaderMap, Json<Vec<AgentOut>>)> {
+    params(("tenant" = String, Path), Page, AgentFilter), responses((status = 200, body = Vec<AgentOut>, headers(("x-next-after" = String, description = "Present when more agents exist: pass it as `after`"))), (status = 404)))]
+pub async fn list_agents(
+    State(st): State<AppState>,
+    Authn(user): Authn,
+    Path(tenant): Path<String>,
+    axum::extract::Query(page): axum::extract::Query<Page>,
+    axum::extract::Query(filter): axum::extract::Query<AgentFilter>,
+) -> ApiResult<(axum::http::HeaderMap, Json<Vec<AgentOut>>)> {
     let tid = user.tenant(&st.pool, &tenant, "agents:read").await?;
     let rows: Vec<(String, Vec<String>, i64, Option<i64>, Option<bool>, Option<i64>, Option<String>, Option<serde_json::Value>, Option<i64>, Option<serde_json::Value>, bool)> = sqlx::query_as(
         "SELECT a.name, a.groups, a.effective_version, r.version, r.compliant, (EXTRACT(EPOCH FROM r.received_at))::bigint, p.name, r.facts, (EXTRACT(EPOCH FROM r.facts_at))::bigint, \
                 CASE WHEN jsonb_typeof(r.report->'remediation') = 'object' THEN r.report->'remediation' END, \
                 COALESCE(a.force_id IS NOT NULL AND COALESCE((r.report->'remediation'->>'at')::bigint, 0) <= EXTRACT(EPOCH FROM a.forced_at), false) \
          FROM agents a LEFT JOIN agent_reports r ON r.agent_id = a.id LEFT JOIN proxies p ON p.id = a.proxy_id \
-         WHERE a.tenant_id = $1 AND ($2::text IS NULL OR a.name > $2) ORDER BY a.name LIMIT $3",
+         WHERE a.tenant_id = $1 AND ($2::text IS NULL OR a.name > $2) \
+           AND ($4::text IS NULL OR $4 = ANY(a.groups)) AND ($5::boolean IS NULL OR r.compliant = $5) \
+         ORDER BY a.name LIMIT $3",
     )
     .bind(tid)
     .bind(page.after.as_deref())
     .bind(page.limit() + 1)
+    .bind(filter.group.as_deref())
+    .bind(filter.compliant)
     .fetch_all(&st.pool)
     .await?;
     let mut agents: Vec<AgentOut> = rows
@@ -776,17 +833,38 @@ pub(crate) async fn store_policy_version(st: &AppState, tid: Uuid, tenant: &str,
     Ok(PolicyVersionOut { name, version, live: !approval_required, warnings: Vec::new() })
 }
 
+/// Filters of the policies list.
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PolicyFilter {
+    /// Only active (`true`) or inactive (`false`) policies.
+    pub active: Option<bool>,
+}
+
 #[utoipa::path(get, path = "/v1/tenants/{tenant}/policies", tag = "policies", security(("bearer" = [])),
-    params(("tenant" = String, Path)), responses((status = 200, body = Vec<PolicySummary>), (status = 404)))]
-pub async fn list_policies(State(st): State<AppState>, Authn(user): Authn, Path(tenant): Path<String>) -> ApiResult<Json<Vec<PolicySummary>>> {
+    params(("tenant" = String, Path), Page, PolicyFilter),
+    responses((status = 200, body = Vec<PolicySummary>, headers(("x-next-after" = String, description = "Present when more policies exist: pass it as `after`"))), (status = 404)))]
+pub async fn list_policies(
+    State(st): State<AppState>,
+    Authn(user): Authn,
+    Path(tenant): Path<String>,
+    axum::extract::Query(page): axum::extract::Query<Page>,
+    axum::extract::Query(filter): axum::extract::Query<PolicyFilter>,
+) -> ApiResult<(axum::http::HeaderMap, Json<Vec<PolicySummary>>)> {
     let tid = user.tenant(&st.pool, &tenant, "policies:read").await?;
     let rows: Vec<(String, bool, Option<i64>, Option<i64>)> = sqlx::query_as(
-        "SELECT p.name, p.active, (SELECT MAX(version) FROM policy_versions v WHERE v.policy_id = p.id), p.active_version FROM policies p WHERE p.tenant_id = $1 ORDER BY p.name",
+        "SELECT p.name, p.active, (SELECT MAX(version) FROM policy_versions v WHERE v.policy_id = p.id), p.active_version FROM policies p \
+         WHERE p.tenant_id = $1 AND ($2::text IS NULL OR p.name > $2) AND ($4::boolean IS NULL OR p.active = $4) ORDER BY p.name LIMIT $3",
     )
     .bind(tid)
+    .bind(page.after.as_deref())
+    .bind(page.limit() + 1)
+    .bind(filter.active)
     .fetch_all(&st.pool)
     .await?;
-    Ok(Json(rows.into_iter().map(|(name, active, latest_version, active_version)| PolicySummary { name, active, latest_version, active_version }).collect()))
+    let mut out: Vec<PolicySummary> = rows.into_iter().map(|(name, active, latest_version, active_version)| PolicySummary { name, active, latest_version, active_version }).collect();
+    let headers = page.cut(&mut out, |p| &p.name);
+    Ok((headers, Json(out)))
 }
 
 #[utoipa::path(get, path = "/v1/tenants/{tenant}/policies/{name}", tag = "policies", security(("bearer" = [])),

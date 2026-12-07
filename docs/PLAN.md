@@ -48,7 +48,7 @@ The owner decided to close every open item of size S or M of the 2026-12-07 asse
 | # | Item | From | Size | Done when |
 |---|------|------|------|-----------|
 | 1b.1 | **Done 2026-12-07.** Orphans for `block_in_file` and `mount`: a block or a mount that leaves the policy is removed (unmounted, fstab line removed) unless `keep_if_absent_in_policy` | 1.3 | S | agent tests for both; POLICY.md updated |
-| 1b.2 | Paging of policy versions and content snapshots (`limit`, `after`, `X-Next-After`, capped without parameters); filters on the lists that grow; the console follows the cursor | 1.6 | M | PostgreSQL tests; openapi regenerated |
+| 1b.2 | **Done 2026-12-07.** Paging of policy versions and content snapshots (`limit`, `after`, `X-Next-After`, capped without parameters); filters on the lists that grow; the console follows the cursor | 1.6 | M | PostgreSQL tests; openapi regenerated |
 | 1b.3 | NATS callout: verify the request JWT signature against the pinned server key (F-07), `xkey` encryption of request and response, disconnect of a revoked agent's connections; CRL published by the Core and checked by the HTTPS endpoints | 1.7 | M | tests against the live NATS server; SECURITY-REVIEW F-07 closed |
 | 1b.4 | Four-eyes approval for shared artifacts and variables (tenant setting, like policies); service accounts (users of kind `service`, token only) | 2.5 | M | API tests for submit/approve/reject; RBAC.md updated |
 | 1b.5 | SIEM: scheduled export of the audit trail to a sink (syslog RFC 5424 over TLS, HTTP POST of NDJSON) with a cursor, so nothing is lost or sent twice; retention of exported events behind the anchors | 2.3 | M | tests with a local sink; install.md section |

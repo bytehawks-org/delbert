@@ -200,7 +200,11 @@ Migrations run as the schema owner. The Core runs as a login role that is a memb
 
 ## Paging
 
-`GET /v1/tenants/{t}/agents` is the list that grows with the fleet: it is ordered by name and takes `?limit=` (1 to 10000) and `?after=<name>`. The body stays a plain array; when more agents exist the response has the header `X-Next-After`, the value to pass as `after` for the next page. Without `limit` the cap of 10000 applies (and the header says when it cut), so the list is never unbounded. `GET /v1/audit` has its own keyset paging (`before`, `next`). The other lists hold administrative objects (tenants, users, roles, policies, sources, providers...) and are returned whole.
+`GET /v1/tenants/{t}/agents` is the list that grows with the fleet: it is ordered by name and takes `?limit=` (1 to 10000) and `?after=<name>`. The body stays a plain array; when more agents exist the response has the header `X-Next-After`, the value to pass as `after` for the next page. Without `limit` the cap of 10000 applies (and the header says when it cut), so the list is never unbounded. `GET /v1/tenants/{t}/policies` pages the same way (by name).
+
+The histories are paged newest first by their number: `GET .../policies/{name}/versions` (by version) and `GET /v1/content/sources/{name}/snapshots` (by id; 200 per page unless `limit` says otherwise) take `?limit=` and `?after=<number>` and return the rows *older* than `after`; `X-Next-After` carries the number of the last row when older rows exist. `GET /v1/audit` has its own keyset paging (`before`, `next`). The other lists hold administrative objects (tenants, users, roles, sources, providers...) and are returned whole.
+
+Filters: the agents list takes `group=<name>` and `compliant=true|false` (an agent that never reported matches neither); the policies list takes `active=true|false`. Filters combine with paging. The console follows `X-Next-After` to the end of a list it shows whole (1000 rows per request).
 
 ## Warnings on a policy save
 

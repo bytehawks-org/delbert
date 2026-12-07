@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { Badge, Card, Cell, Notice, PageHeader, Row, Table } from "@/components/ui";
 import { core } from "@/lib/core";
-import { stamp, unwrap } from "@/lib/data";
+import { PAGE, stamp, unwrap, unwrapAll } from "@/lib/data";
 import { requireMe } from "@/lib/me";
 import { notFound } from "next/navigation";
 
@@ -18,7 +18,7 @@ export default async function Agent({ params }: Props) {
   const name = decodeURIComponent(raw.agent);
   const { token } = await requireMe();
   const t = await getTranslations("agents");
-  const list = unwrap(await core(token).GET("/v1/tenants/{tenant}/agents", { params: { path: { tenant } } })) ?? [];
+  const list = (await unwrapAll((after) => core(token).GET("/v1/tenants/{tenant}/agents", { params: { path: { tenant }, query: { limit: PAGE, after } } }))) ?? [];
   const agent = list.find((a) => a.name === name);
   if (!agent) notFound();
   const tVars = await getTranslations("variables");

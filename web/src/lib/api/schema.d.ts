@@ -262,6 +262,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ca": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The CA certificates of this installation (PEM). Public on purpose: a certificate is not a
+         *     secret, and a new agent that has only a fingerprint (`--ca-sha256`) fetches it here before it
+         *     can trust this server; it accepts only the certificate whose SHA-256 matches.
+         */
+        get: operations["ca_certificate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/content/sources": {
         parameters: {
             query?: never;
@@ -1958,6 +1979,8 @@ export interface components {
              * @description Version a save would create.
              */
             next_version: number;
+            /** @description The warnings a save would return (see `PolicyVersionOut.warnings`). */
+            warnings?: string[];
         };
         PolicyOut: {
             active: boolean;
@@ -1983,6 +2006,12 @@ export interface components {
             name: string;
             /** Format: int64 */
             version: number;
+            /**
+             * @description Things worth a look that do not stop the save: variables a template or a `when` uses and
+             *     a targeted agent would not have (they may be defined later; until then the resource fails
+             *     on that agent). Empty when there is nothing to say.
+             */
+            warnings?: string[];
         };
         Preview: {
             notes: string[];
@@ -2839,6 +2868,33 @@ export interface operations {
             };
         };
     };
+    ca_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description PEM bundle of the CA certificates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-pem-file": string;
+                };
+            };
+            /** @description No CA configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_sources: {
         parameters: {
             query?: never;
@@ -3109,7 +3165,12 @@ export interface operations {
     };
     list_snapshots: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Most rows to return (1 to 10000; default 10000). */
+                limit?: number;
+                /** @description Return the rows older (lower number) than this one. */
+                after?: number;
+            };
             header?: never;
             path: {
                 name: string;
@@ -3118,8 +3179,11 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Newest first; 200 per page unless `limit` says otherwise */
             200: {
                 headers: {
+                    /** @description Present when older snapshots exist: pass it as `after` */
+                    "x-next-after"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4462,7 +4526,19 @@ export interface operations {
     };
     list_agents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Most rows to return (1 to 10000; default 10000). */
+                limit?: number;
+                /** @description Return the rows whose name sorts after this one. */
+                after?: string;
+                /** @description Only agents in this group. */
+                group?: string;
+                /**
+                 * @description Only agents whose last report was compliant (`true`) or not (`false`); agents that never
+                 *     reported match neither.
+                 */
+                compliant?: boolean;
+            };
             header?: never;
             path: {
                 tenant: string;
@@ -4473,6 +4549,8 @@ export interface operations {
         responses: {
             200: {
                 headers: {
+                    /** @description Present when more agents exist: pass it as `after` */
+                    "x-next-after"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5116,7 +5194,14 @@ export interface operations {
     };
     list_policies: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Most rows to return (1 to 10000; default 10000). */
+                limit?: number;
+                /** @description Return the rows whose name sorts after this one. */
+                after?: string;
+                /** @description Only active (`true`) or inactive (`false`) policies. */
+                active?: boolean;
+            };
             header?: never;
             path: {
                 tenant: string;
@@ -5127,6 +5212,8 @@ export interface operations {
         responses: {
             200: {
                 headers: {
+                    /** @description Present when more policies exist: pass it as `after` */
+                    "x-next-after"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5280,7 +5367,12 @@ export interface operations {
     };
     list_versions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Most rows to return (1 to 10000; default 10000). */
+                limit?: number;
+                /** @description Return the rows older (lower number) than this one. */
+                after?: number;
+            };
             header?: never;
             path: {
                 tenant: string;
@@ -5290,8 +5382,11 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Newest first */
             200: {
                 headers: {
+                    /** @description Present when older versions exist: pass it as `after` */
+                    "x-next-after"?: number;
                     [name: string]: unknown;
                 };
                 content: {
