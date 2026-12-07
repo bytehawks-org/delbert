@@ -627,7 +627,7 @@ pub async fn logout(State(st): State<AppState>, AuthnEnrolling(user): AuthnEnrol
 pub struct Assignment {
     pub role: String,
     pub tenant: Option<String>,
-    /// Where it comes from: `manual`, or `sso:<provider>` (rewritten by each login through that
+    /// Where it comes from: absent (manual) or `sso:<provider>` (rewritten by each login through that
     /// provider, from its group mappings). Read-only: an SSO assignment sent back in a write is
     /// skipped, and a write never removes one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -653,7 +653,7 @@ async fn assignments_of(pool: &PgPool, user_id: Uuid) -> ApiResult<Vec<Assignmen
     .bind(user_id)
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(|(role, tenant, source)| Assignment { role, tenant, source: Some(source) }).collect())
+    Ok(rows.into_iter().map(|(role, tenant, source)| Assignment { role, tenant, source: (source != "manual").then_some(source) }).collect())
 }
 
 #[utoipa::path(get, path = "/v1/me", tag = "auth", security(("bearer" = [])), responses((status = 200, body = Me)))]

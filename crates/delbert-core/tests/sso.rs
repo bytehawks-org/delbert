@@ -161,7 +161,8 @@ async fn oidc_login_maps_groups_and_resists_abuse(pool: PgPool) {
     let alice_c = Client { token: login["token"].as_str().map(str::to_owned), ..admin.clone() };
     let (_, me) = alice_c.call("GET", "/v1/me", None).await;
     assert_eq!(me["username"], "alice");
-    assert_eq!(me["assignments"], json!([{ "role": "operator", "tenant": "acme" }]));
+    // An assignment that comes from a group carries its provider (the console shows it read-only).
+    assert_eq!(me["assignments"], json!([{ "role": "operator", "tenant": "acme", "source": "sso:mock" }]));
     assert_eq!(alice_c.call("POST", "/v1/tenants/acme/agents", Some(json!({ "name": "a1" }))).await.0, S::CREATED);
     assert_eq!(alice_c.call("GET", "/v1/users", None).await.0, S::FORBIDDEN);
 
@@ -172,6 +173,13 @@ async fn oidc_login_maps_groups_and_resists_abuse(pool: PgPool) {
     let (_, users) = admin.call("GET", "/v1/users", None).await;
     let roles: Vec<(String, Option<String>)> = users.as_array().unwrap().iter().find(|u| u["username"] == "alice").unwrap()["assignments"].as_array().unwrap().iter().map(|a| (a["role"].as_str().unwrap().to_owned(), a["tenant"].as_str().map(str::to_owned))).collect();
     assert_eq!(roles, vec![("auditor".to_owned(), None), ("viewer".to_owned(), None)]);
+    let alice_row = |users: &Value| users.as_array().unwrap().iter().find(|u| u["username"] == "alice").unwrap()["assignments"].clone();
+    assert_eq!(alice_row(&users)[0]["source"], "sso:mock");
+    assert!(alice_row(&users)[1].get("source").is_none(), "manual assignments carry no source");
+    // A PUT sets the manual assignments only: the synchronized one stays.
+    admin.call("PUT", "/v1/users/alice", Some(json!({ "assignments": [{ "role": "viewer" }, { "role": "auditor", "source": "sso:forged" }] }))).await;
+    let (_, users) = admin.call("GET", "/v1/users", None).await;
+    assert_eq!(alice_row(&users), json!([{ "role": "auditor", "tenant": null, "source": "sso:mock" }, { "role": "viewer", "tenant": null }]));
 
     // Refusals: no mapped group (and the old roles go), a local name, a replayed callback, a forged nonce.
     let back = browser_login(&anon, &idp, json!({ "sub": "u-1", "preferred_username": "alice", "groups": ["nobody"] })).await;
