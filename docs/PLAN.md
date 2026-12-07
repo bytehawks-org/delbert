@@ -41,6 +41,19 @@ Each item is a place where today's behaviour is weaker than what the design prom
 | 1.6 | **Agents list done 2026-11-15** (the one that follows the fleet); histories and the console's use of the cursor open. Pagination and filters on every list endpoint | M | `CLAUDE.md`: limit the public API to the necessary; unbounded lists are also a load problem |
 | 1.7 | NATS callout hardening (xkey encryption, disconnect on revocation); CRL for the HTTPS endpoints | M | revocation takes effect only at session expiry today |
 
+## Phase 1b - Close the S and M items (decided 2026-12-07)
+
+The owner decided to close every open item of size S or M of the 2026-12-07 assessment before the L items, leaving out only 0.5 (the first tag, a decision of the owner). Order: small and local first, then the security items, then the administration items.
+
+| # | Item | From | Size | Done when |
+|---|------|------|------|-----------|
+| 1b.1 | Orphans for `block_in_file` and `mount`: a block or a mount that leaves the policy is removed (unmounted, fstab line removed) unless `keep_if_absent_in_policy` | 1.3 | S | agent tests for both; POLICY.md updated |
+| 1b.2 | Paging of policy versions and content snapshots (`limit`, `after`, `X-Next-After`, capped without parameters); filters on the lists that grow; the console follows the cursor | 1.6 | M | PostgreSQL tests; openapi regenerated |
+| 1b.3 | NATS callout: verify the request JWT signature against the pinned server key (F-07), `xkey` encryption of request and response, disconnect of a revoked agent's connections; CRL published by the Core and checked by the HTTPS endpoints | 1.7 | M | tests against the live NATS server; SECURITY-REVIEW F-07 closed |
+| 1b.4 | Four-eyes approval for shared artifacts and variables (tenant setting, like policies); service accounts (users of kind `service`, token only) | 2.5 | M | API tests for submit/approve/reject; RBAC.md updated |
+| 1b.5 | SIEM: scheduled export of the audit trail to a sink (syslog RFC 5424 over TLS, HTTP POST of NDJSON) with a cursor, so nothing is lost or sent twice; retention of exported events behind the anchors | 2.3 | M | tests with a local sink; install.md section |
+| 1b.6 | Agent as a systemd service on an RPM host (package install, `service`, drift, remediation), like the Debian run of 0.3 | 0.3 | S | TESTING.md records the run |
+
 ## Phase 2 - Requirements of `CLAUDE.md` not met yet
 
 | # | Requirement | Missing | Size |
@@ -52,8 +65,9 @@ Each item is a place where today's behaviour is weaker than what the design prom
 | 2.5 | Separation of duties | four-eyes approval for shared artifacts and variables; approval diff and impact preview; service accounts | M |
 | 2.6 | OpenSSL as fallback CA backend | only if a deployment needs it: the trait and the conformance suite are ready | M, on demand |
 | 2.7 | Simple backup and restore | covered by 0.2; then artifact garbage collection and retention | S |
+| 2.8 | Secrets v2 and certificate delegation (no public CA in Delbert) | the design in [CERTIFICATES.md](CERTIFICATES.md): (a) secrets v2: versions, kinds, metadata, generated values, `content_secret`, per-agent delivery records, expiry alerts (M); (b) certificate inventory + read-only `tls_watch` verb + alerts, which already serves certbot hosts (M); (c) ACME issuers (CRUD, `allowed_domains`) and the `certificate` verb with HTTP-01, tested against Pebble (M); (d) DNS-01: RFC 2136 and `acme-dns` delegation (M); (e) central issuance and import as `tls` secrets (L) | L in total |
 
-Order inside the phase: 2.4 and 2.5 first (they make the product administrable by someone who did not write it), then 2.1, then 2.3, then 2.2.
+Order inside the phase: 2.4 and 2.5 first (they make the product administrable by someone who did not write it), then 2.8 (a) to (d), then 2.1, then 2.3, then 2.2. Items 2.3 and 2.5 are scheduled earlier, in phase 1b.
 
 ## Phase 3 - Windows from preview to supported
 

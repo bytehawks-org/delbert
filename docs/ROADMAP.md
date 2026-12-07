@@ -187,3 +187,7 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | External providers, first backend (optional): OpenBao/Vault (Transit wrap and Ed25519 signing, PKI sign-CSR, KV references). Check Ed25519 support per provider before choosing; HSM via PKCS#11 needs an isolated FFI crate (`unsafe_code` exception) | to-do | 2026-10-24 |
 | External providers: PKCS#11 (Thales Luna, Utimaco, CloudHSM, SoftHSM2 for tests) | to-do | 2026-10-24 |
 | External providers: AWS KMS/Secrets Manager, Azure Key Vault/Managed HSM, Google Cloud KMS/Secret Manager | to-do | 2026-10-24 |
+| Secrets v2: versions and rollback, kinds (`opaque`, `password`, `tls`, `ssh_key`), metadata and expiry, generated values, `content_secret` for files, per-agent delivery records, expiry alerts ([CERTIFICATES.md](CERTIFICATES.md)) | to-do | 2026-12-07 |
+| Certificates: inventory and alerts, read-only `tls_watch` verb (certbot and other tools) ([CERTIFICATES.md](CERTIFICATES.md)) | to-do | 2026-12-07 |
+| Certificates: ACME issuers (CRUD, `allowed_domains`), `certificate` verb with HTTP-01 and DNS-01 (RFC 2136, `acme-dns`), tests against Pebble ([CERTIFICATES.md](CERTIFICATES.md)) | to-do | 2026-12-07 |
+| Certificates: central issuance by the Core (DNS-01) and import of bought certificates as `tls` secrets ([CERTIFICATES.md](CERTIFICATES.md)) | to-do | 2026-12-07 |

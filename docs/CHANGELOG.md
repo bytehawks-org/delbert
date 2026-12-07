@@ -1,5 +1,11 @@
 # Delbert - Changelog
 
+## 2026-12-07
+
+### Plan
+- [CERTIFICATES.md](CERTIFICATES.md): design of secrets v2 and of delegated certificate issuance (ACME on the agent, certbot watched by `tls_watch`, central issuance), with no public CA in Delbert.
+- [PLAN.md](PLAN.md): phase 1b closes every open S/M item; phase 2.8 for secrets and certificates.
+
 ## 2026-11-15
 
 ### Phase 0 of the plan: proving what exists
