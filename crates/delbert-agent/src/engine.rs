@@ -40,12 +40,14 @@ pub struct Ctx {
     /// What a verb wants recorded about the change it just made, beyond the drift it found (the
     /// `command` verb: exit code and masked output). Taken by the engine after each apply.
     pub notes: std::sync::Mutex<Vec<String>>,
+    /// Certificates read by `tls_watch` during a run, for the Core's inventory. Taken by `run`.
+    pub certificates: std::sync::Mutex<Vec<serde_json::Value>>,
 }
 
 impl Ctx {
     pub fn new(root: PathBuf, artifacts: PathBuf) -> Self {
         let runner: Arc<dyn Runner> = if root == Path::new("/") { Arc::new(SystemRunner) } else { Arc::new(SandboxRunner) };
-        Ctx { root, artifacts, vars: BTreeMap::new(), secrets: BTreeMap::new(), artifact_hashes: BTreeMap::new(), facts_dir: PathBuf::new(), cron_allow: Vec::new(), command_allow: Vec::new(), hash_key: Vec::new(), secrets_dir: "/run/delbert/secrets".into(), runner, notes: std::sync::Mutex::new(Vec::new()) }
+        Ctx { root, artifacts, vars: BTreeMap::new(), secrets: BTreeMap::new(), artifact_hashes: BTreeMap::new(), facts_dir: PathBuf::new(), cron_allow: Vec::new(), command_allow: Vec::new(), hash_key: Vec::new(), secrets_dir: "/run/delbert/secrets".into(), runner, notes: std::sync::Mutex::new(Vec::new()), certificates: std::sync::Mutex::new(Vec::new()) }
     }
 
     /// Map an absolute policy path into the root. A Windows drive path (`C:/app` or `C:\app`)
@@ -132,6 +134,8 @@ fn subject(r: &Resource) -> String {
         &x.dest
     } else if let Some(x) = &r.mount {
         &x.path
+    } else if let Some(x) = &r.tls_watch {
+        x.paths.first().unwrap_or(&r.id)
     } else if let Some(x) = &r.command {
         // The program only: arguments may carry values that are not for the audit trail.
         x.argv.first().unwrap_or(&r.id)
@@ -144,6 +148,9 @@ fn subject(r: &Resource) -> String {
 #[derive(Debug, Default)]
 pub struct Report {
     pub resources: Vec<ResourceReport>,
+    /// Certificates read by `tls_watch` resources (`resource`, `path`, then the certificate's
+    /// public fields or `error`), sent to the Core's inventory.
+    pub certificates: Vec<serde_json::Value>,
 }
 
 impl Report {
@@ -191,6 +198,8 @@ fn verb_of(r: &Resource) -> Option<&dyn Verb> {
         Some(v)
     } else if let Some(v) = &r.command {
         Some(v)
+    } else if let Some(v) = &r.tls_watch {
+        Some(v)
     } else {
         None
     }
@@ -232,7 +241,7 @@ fn run_one(r: &Resource, ctx: &Ctx, mode: Mode) -> Status {
         Ok(Check::Drift(d)) => d,
         Err(e) => return Status::Failed(format!("{e:#}")),
     };
-    if mode == Mode::Check {
+    if mode == Mode::Check || verb.is_watch() {
         return Status::Drifted(drift);
     }
     let mut drift = drift;
@@ -269,6 +278,7 @@ pub fn run(resources: &[Resource], ctx: &Ctx, mode: Mode) -> Report {
     let mut status: HashMap<&str, Status> = HashMap::new();
     let mut report = Report::default();
     let mut notified: HashSet<&str> = HashSet::new();
+    ctx.certificates.lock().expect("certificates lock").clear();
 
     let record = |r: &Resource, s: Status, started: std::time::Instant, report: &mut Report| {
         let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -323,6 +333,7 @@ pub fn run(resources: &[Resource], ctx: &Ctx, mode: Mode) -> Report {
                 Some(Status::Failed(_) | Status::Skipped(_) | Status::Unsupported(_))
             )
         });
+        let seen_before = ctx.certificates.lock().expect("certificates lock").len();
         let s = match blocked {
             Some(dep) => Status::Skipped(format!("dependency '{dep}' not satisfied")),
             None => match run_one(r, ctx, mode) {
@@ -335,6 +346,9 @@ pub fn run(resources: &[Resource], ctx: &Ctx, mode: Mode) -> Report {
                 other => other,
             },
         };
+        for c in ctx.certificates.lock().expect("certificates lock").iter_mut().skip(seen_before) {
+            c["resource"] = serde_json::json!(r.id);
+        }
         if matches!(s, Status::Changed(_) | Status::Drifted(_)) {
             notified.extend(r.notify.iter().map(String::as_str));
         }
@@ -353,6 +367,7 @@ pub fn run(resources: &[Resource], ctx: &Ctx, mode: Mode) -> Report {
         };
         record(r, s, started, &mut report);
     }
+    report.certificates = std::mem::take(&mut *ctx.certificates.lock().expect("certificates lock"));
     report
 }
 

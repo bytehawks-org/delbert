@@ -25,7 +25,8 @@
       "fleet": "Fleet",
       "content": "Content",
       "administration": "Administration"
-    }
+    },
+    "certificates": "Certificates"
   },
   "header": {
     "signedInAs": "Signed in as {name}",
@@ -102,7 +103,14 @@
     "proxyUp": "online",
     "proxyDown": "silent",
     "failingSources": "Content sources with errors",
-    "setUp": "Set up"
+    "setUp": "Set up",
+    "certificates": "Certificates",
+    "allCertificates": "All {count} certificates",
+    "cert": {
+      "expired": "Expired",
+      "expiring": "Expiring soon",
+      "error": "Missing or unreadable"
+    }
   },
   "tenants": {
     "title": "Tenants",
@@ -626,5 +634,30 @@
       }
     },
     "globalApproval": "Changes to shared artifacts and variables need approval by a second person"
+  },
+  "certificates": {
+    "title": "Certificates",
+    "subtitle": "{count, plural, one {# certificate} other {# certificates}} watched by agents",
+    "filters": "Filter by state",
+    "all": "All",
+    "host": "Host",
+    "path": "Path",
+    "names": "Names",
+    "issuer": "Issuer",
+    "expires": "Expires",
+    "state": "State",
+    "daysLeft": "{days, plural, one {# day} other {# days}} left",
+    "none": "No certificate in this state.",
+    "empty": "No certificate is watched yet. Add a tls_watch resource to a policy (docs/POLICY.md).",
+    "note": "Reported by the agents' tls_watch resources (certbot and other tools renew them). Alerts go to the audit trail and the SIEM sink.",
+    "forget": "Forget",
+    "forgetConfirm": "Remove this entry from the inventory? It comes back if an agent still reports it.",
+    "status": {
+      "ok": "OK",
+      "expiring": "Expiring",
+      "expired": "Expired",
+      "error": "Error",
+      "stale": "Stale"
+    }
   }
 }

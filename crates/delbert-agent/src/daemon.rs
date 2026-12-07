@@ -98,6 +98,9 @@ pub fn report_json(report: Option<&Report>, version: Option<u64>, error: Option<
         "compliant": error.is_none() && report.is_some_and(Report::is_compliant),
         "error": error,
         "resources": resources,
+        // The inventory of certificates read by `tls_watch` (absent when nothing ran: the Core then
+        // keeps what it knows).
+        "certificates": report.map(|r| &r.certificates),
         // Key ids this agent trusts: the Core uses them to know when a signing-key rotation is safe.
         "trusted_kids": trusted_kids,
     })

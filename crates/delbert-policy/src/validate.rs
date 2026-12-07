@@ -457,6 +457,25 @@ fn check_more_verbs(r: &Resource, errors: &mut Vec<ValidationError>) {
             bad("get_url requires 'sha256' (64 lowercase hexadecimal digits)".into());
         }
     }
+    if let Some(w) = &r.tls_watch {
+        if w.paths.is_empty() || w.paths.len() > 50 {
+            bad("tls_watch needs 1 to 50 paths".into());
+        }
+        let mut seen = std::collections::HashSet::new();
+        for p in &w.paths {
+            let rooted = p.starts_with('/') || crate::split_drive(p).is_some();
+            if !rooted || !one_line(p) || p.split(['/', '\\']).any(|c| c == "..") || !seen.insert(p.as_str()) {
+                bad(format!("tls_watch path '{p}' must be absolute, without '..', and unique"));
+            }
+        }
+        if w.warn_seconds().is_none() {
+            bad("'warn_before' must be <n>d or <n>h, at most 400d".into());
+        }
+        // It reports, it never changes anything: nothing to notify, nothing to run as a handler.
+        if !r.notify.is_empty() || r.handler {
+            bad("tls_watch changes nothing: it cannot notify or be a handler".into());
+        }
+    }
     if let Some(m) = &r.mount {
         use crate::MountState;
         // fstab fields are separated by blanks: none of them may contain one (or a '#').
@@ -799,6 +818,31 @@ spec:
             let e = errors(&with(&format!("    - id: a\n      {a}\n    - id: b\n      {b}\n")));
             assert!(e.iter().any(|e| matches!(e, ValidationError::Conflict { .. })), "no conflict: {a} / {b}");
         }
+    }
+
+    #[test]
+    fn tls_watch_is_read_only_and_validated() {
+        from_yaml(&with(concat!(
+            "    - id: web\n      tls_watch: { paths: [/etc/letsencrypt/live/www.example.com/fullchain.pem, \"C:/certs/app.pem\"], warn_before: 30d }\n",
+            "    - id: api\n      tls_watch: { paths: [/etc/ssl/api.pem] }\n",
+        )))
+        .unwrap();
+        for bad in [
+            "tls_watch: { paths: [] }",
+            "tls_watch: { paths: [etc/ssl/a.pem] }",
+            "tls_watch: { paths: [/etc/../a.pem] }",
+            "tls_watch: { paths: [/a.pem, /a.pem] }",
+            "tls_watch: { paths: [/a.pem], warn_before: 3w }",
+            "tls_watch: { paths: [/a.pem], warn_before: \"-1d\" }",
+            "tls_watch: { paths: [/a.pem], warn_before: 401d }",
+            "tls_watch: { paths: [/a.pem], mode: \"0600\" }",
+        ] {
+            assert!(from_yaml(&with(&format!("    - id: r\n      {bad}\n"))).is_err(), "accepted: {bad}");
+        }
+        assert!(from_yaml(&with("    - id: r\n      notify: [h]\n      tls_watch: { paths: [/a.pem] }\n    - id: h\n      handler: true\n      service: { name: x, state: restarted }\n")).is_err());
+        assert_eq!(crate::parse_duration("21d"), Some(21 * 86_400));
+        assert_eq!(crate::parse_duration("12h"), Some(43_200));
+        assert_eq!(crate::parse_duration("d"), None);
     }
 
     fn container_policy(container: &str, secrets: &str) -> String {

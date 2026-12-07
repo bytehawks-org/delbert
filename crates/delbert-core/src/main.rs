@@ -304,7 +304,8 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     let audit_export = delbert_core::api::AuditExport { sink: siem.as_ref().map(|s| if matches!(s.sink, delbert_core::siem::Sink::Syslog { .. }) { "syslog".into() } else { "http".into() }), retention_days };
-    let state = AppState { pool, revoker, signer, trust, ca_rotation, published_keys, audit_keys, audit_signer, audit_anchor_file: var("DELBERT_AUDIT_ANCHOR_FILE").map(Into::into), audit_export, ttl_secs, strategies: Arc::new(strategies), bus, docs: var("DELBERT_API_DOCS").as_deref() != Some("false"), secrets_key, pki, agent_cert_days, public_nats_url: var("DELBERT_PUBLIC_NATS_URL"), approval_default: var("DELBERT_APPROVAL_DEFAULT").as_deref() == Some("true"), blobs, content: delbert_core::api::ContentConfig {
+    let cert_alert_days = var("DELBERT_CERT_ALERT_DAYS").map(|v| delbert_core::certinv::parse_alert_days(&v)).transpose().map_err(|e| anyhow::anyhow!("DELBERT_CERT_ALERT_DAYS: {e}"))?.unwrap_or_else(|| delbert_core::certinv::DEFAULT_ALERT_DAYS.to_vec());
+    let state = AppState { cert_alert_days: Arc::new(cert_alert_days), pool, revoker, signer, trust, ca_rotation, published_keys, audit_keys, audit_signer, audit_anchor_file: var("DELBERT_AUDIT_ANCHOR_FILE").map(Into::into), audit_export, ttl_secs, strategies: Arc::new(strategies), bus, docs: var("DELBERT_API_DOCS").as_deref() != Some("false"), secrets_key, pki, agent_cert_days, public_nats_url: var("DELBERT_PUBLIC_NATS_URL"), approval_default: var("DELBERT_APPROVAL_DEFAULT").as_deref() == Some("true"), blobs, content: delbert_core::api::ContentConfig {
         dir: var("DELBERT_CONTENT_DIR").unwrap_or_else(|| "./data/content".into()).into(),
         allow_tenant_git: var("DELBERT_CONTENT_ALLOW_TENANT_GIT").as_deref() == Some("true"),
         allow_file: var("DELBERT_CONTENT_ALLOW_FILE").as_deref() == Some("true"),
@@ -346,6 +347,7 @@ async fn main() -> anyhow::Result<()> {
     if let Some(days) = retention_days {
         tokio::spawn(delbert_core::siem::retention_loop(state.pool.clone(), days, siem.is_some()));
     }
+    tokio::spawn(delbert_core::certinv::alert_loop(state.pool.clone(), state.cert_alert_days.to_vec()));
     if state.bus.is_some() {
         tokio::spawn(delbert_core::bus::serve(state.clone()));
     }

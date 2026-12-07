@@ -25,7 +25,8 @@
       "fleet": "Flotta",
       "content": "Contenuti",
       "administration": "Amministrazione"
-    }
+    },
+    "certificates": "Certificati"
   },
   "header": {
     "signedInAs": "Accesso come {name}",
@@ -102,7 +103,14 @@
     "proxyUp": "online",
     "proxyDown": "silenzioso",
     "failingSources": "Sorgenti di contenuto con errori",
-    "setUp": "Configura"
+    "setUp": "Configura",
+    "certificates": "Certificati",
+    "allCertificates": "Tutti i {count} certificati",
+    "cert": {
+      "expired": "Scaduti",
+      "expiring": "In scadenza",
+      "error": "Mancanti o illeggibili"
+    }
   },
   "tenants": {
     "title": "Tenant",
@@ -626,5 +634,30 @@
       }
     },
     "globalApproval": "Le modifiche ad artifact e variabili condivisi richiedono l'approvazione di una seconda persona"
+  },
+  "certificates": {
+    "title": "Certificati",
+    "subtitle": "{count, plural, one {# certificato} other {# certificati}} sorvegliati dagli agent",
+    "filters": "Filtra per stato",
+    "all": "Tutti",
+    "host": "Host",
+    "path": "Percorso",
+    "names": "Nomi",
+    "issuer": "Emittente",
+    "expires": "Scadenza",
+    "state": "Stato",
+    "daysLeft": "{days, plural, one {# giorno} other {# giorni}} rimasti",
+    "none": "Nessun certificato in questo stato.",
+    "empty": "Nessun certificato è ancora sorvegliato. Aggiungi una risorsa tls_watch a una policy (docs/POLICY.md).",
+    "note": "Segnalati dalle risorse tls_watch degli agent (certbot e altri strumenti li rinnovano). Gli avvisi vanno nell'audit trail e nel sink SIEM.",
+    "forget": "Dimentica",
+    "forgetConfirm": "Rimuovere questa voce dall'inventario? Ritorna se un agent la segnala ancora.",
+    "status": {
+      "ok": "OK",
+      "expiring": "In scadenza",
+      "expired": "Scaduto",
+      "error": "Errore",
+      "stale": "Non aggiornato"
+    }
   }
 }

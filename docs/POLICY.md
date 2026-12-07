@@ -75,6 +75,7 @@ A policy (and the variables and tenant files of a content repository) may contai
 | `cron` | Scheduled job (**implemented**, off by default: see "Scheduled jobs") | `name`, `schedule`, `user`, `command` (argv), `env`, `state` | cron |
 | `mount` | Filesystem in `/etc/fstab` and mounted (**implemented**, see "Mounts") | `path`, `src`, `fstype`, `opts`, `state` (mounted, present, unmounted, absent), `dump`, `passno` | mount |
 | `command` | Restricted exec (**implemented**, off by default: see "Commands") | `argv`, `creates`/`onlyif`/`unless`, `user`, `timeout_seconds`, `cwd`, `env` | command |
+| `tls_watch` | Read certificate files and report them to the inventory (**implemented**, read-only, see "Certificates") | `paths`, `warn_before` | - |
 | `container` | Docker/Podman container (**implemented**, see "Containers") | `name`, `image` (digest recommended), `state`, `ports`, `volumes`, `env`, `env_from`, `secret_from`, `restart`, `command`, `engine` | docker_container |
 | `container_volume` / `container_network` | Docker/Podman objects | `name`, `state`, driver options | docker_volume/network |
 
@@ -246,6 +247,19 @@ The allow-list is a guard against mistakes and against a job nobody on the host 
 ```
 
 The agent downloads the file itself (outbound HTTPS, the system's trust store, the proxy of its environment). The content is pinned: a destination that already has the hash is compliant **without any request**; a download is kept in memory, hashed, and written crash-safely only when the hash matches, so a wrong or tampered file changes nothing on the host. A local change is drift and is repaired from the source. `http://` is accepted (the hash protects the content, not its confidentiality); credentials in the URL are refused. Limit: 256 MiB. A download that leaves the policy is removed like any managed file. Prefer an artifact with `copy` when the Core can hold the file: it needs no route from the host to the Internet and survives the source disappearing.
+
+## Certificates
+
+```yaml
+- id: watch-web
+  tls_watch:
+    paths: [/etc/letsencrypt/live/www.example.com/fullchain.pem]
+    warn_before: 21d   # <n>d or <n>h, at most 400d; default 21d
+```
+
+`tls_watch` reads certificate files (PEM, the first certificate of the file, or DER) and sends their public fields (subject, names, issuer, serial, validity, SHA-256) to the Core's certificate inventory with every report ([CERTIFICATES.md](CERTIFICATES.md), mode C). It never changes or runs anything: certbot or another tool renews the certificate on its own timer, and Delbert only sees the result. The resource is **not compliant** (drift, not a failure) while a file is missing, unreadable, not valid yet, expired, or expires within `warn_before`; in apply mode the drift is reported as it is, nothing is applied. It cannot `notify` or be a handler. Paths may be Windows drive paths. At most 50 paths per resource.
+
+The Core keeps one inventory row per agent and path (`GET /v1/tenants/{t}/certificates`, the console's Certificates page), records a renewal (another certificate at the same path) as `certificate.renewed`, and raises `certificate.expiring` / `certificate.expired` once per threshold (`DELBERT_CERT_ALERT_DAYS`, default `30,14,7`) in the audit trail, which the SIEM export forwards. What an agent reports about its own files is informational: shown, never used for a decision.
 
 ## Mounts
 

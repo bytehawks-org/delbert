@@ -198,6 +198,8 @@ pub struct Resource {
     pub mount: Option<MountSpec>,
     #[serde(default)]
     pub command: Option<CommandSpec>,
+    #[serde(default)]
+    pub tls_watch: Option<TlsWatchSpec>,
 }
 
 impl Resource {
@@ -219,6 +221,7 @@ impl Resource {
             ("get_url", self.get_url.is_some()),
             ("mount", self.mount.is_some()),
             ("command", self.command.is_some()),
+            ("tls_watch", self.tls_watch.is_some()),
         ]
         .into_iter()
         .filter_map(|(name, set)| set.then_some(name))
@@ -428,6 +431,45 @@ pub struct GetUrlSpec {
     pub owner: Option<String>,
     pub group: Option<String>,
     pub mode: Option<String>,
+}
+
+/// Certificates the agent reads and reports to the Core's inventory (docs/CERTIFICATES.md, mode
+/// C: certbot and other tools). Read-only: it never changes or runs anything. The resource is
+/// not compliant (drift, not a failure) while a certificate is missing, unreadable, expired or
+/// expires within `warn_before`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TlsWatchSpec {
+    /// Certificate files (PEM or DER; the first certificate of a PEM file is the one judged).
+    pub paths: Vec<String>,
+    /// How long before expiry the resource turns non-compliant: `<n>d` or `<n>h`. Default `21d`.
+    #[serde(default)]
+    pub warn_before: Option<String>,
+}
+
+impl TlsWatchSpec {
+    /// Default of `warn_before`.
+    pub const DEFAULT_WARN: &'static str = "21d";
+
+    /// `warn_before` in seconds (the default when absent); `None` when it is not a valid duration.
+    pub fn warn_seconds(&self) -> Option<i64> {
+        parse_duration(self.warn_before.as_deref().unwrap_or(Self::DEFAULT_WARN))
+    }
+}
+
+/// A duration written `<n>d` (days) or `<n>h` (hours), at most 400 days, in seconds.
+pub fn parse_duration(s: &str) -> Option<i64> {
+    let (n, unit) = s.split_at(s.len().checked_sub(1)?);
+    if n.is_empty() || n.len() > 5 || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n: i64 = n.parse().ok()?;
+    let seconds = match unit {
+        "d" => n * 86_400,
+        "h" => n * 3_600,
+        _ => return None,
+    };
+    (seconds <= 400 * 86_400).then_some(seconds)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

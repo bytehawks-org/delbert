@@ -65,6 +65,7 @@ pub const KEYS: &[(&str, &str, bool)] = &[
     ("audit.siem_ca_file", "DELBERT_SIEM_CA_FILE", false),
     ("audit.siem_batch", "DELBERT_SIEM_BATCH", false),
     ("audit.siem_secs", "DELBERT_SIEM_SECS", false),
+    ("certificates.alert_days", "DELBERT_CERT_ALERT_DAYS", false),
     ("auth.mfa_required", "DELBERT_MFA_REQUIRED", false),
     ("auth.local_login", "DELBERT_LOCAL_LOGIN", false),
     ("content.dir", "DELBERT_CONTENT_DIR", false),

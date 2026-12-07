@@ -14,6 +14,7 @@ const groups: { key: string; items: Item[] }[] = [
     items: [
       { href: "/tenants", key: "tenants", icon: "tenants" },
       { href: "/agents", key: "agents", icon: "agents" },
+      { href: "/certificates", key: "certificates", icon: "certificates" },
       { href: "/proxies", key: "proxies", icon: "proxies" },
     ],
   },

@@ -76,7 +76,8 @@ async fn notify_pull_and_report_over_nats(pool: PgPool) {
     assert!(ask("ghost", proof(&key_pem, "req", "ghost", &Value::Null)).await["error"].is_string());
 
     // Reports end up on the agent record; reports for unknown agents are ignored.
-    let report = json!({ "version": 1, "compliant": true, "resources": [] });
+    let cert = json!({ "resource": "watch", "path": "/etc/ssl/web.pem", "sha256": "ab".repeat(32), "serial": "01", "subject": "CN=www.example.com", "issuer": "CN=CA", "sans": ["www.example.com"], "not_before": 1, "not_after": 4_000_000_000i64 });
+    let report = json!({ "version": 1, "compliant": true, "resources": [], "certificates": [cert] });
     let forged = json!({ "version": 99, "compliant": true, "resources": [] });
     let envelope = |agent: &str, key: &str, signed_body: &Value, sent_body: &Value| json!({ "proof": proof(key, "report", agent, signed_body), "report": sent_body }).to_string();
     // Unsigned, signed by someone else, tampered after signing, for an unknown agent: all dropped.
@@ -98,6 +99,9 @@ async fn notify_pull_and_report_over_nats(pool: PgPool) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(seen["compliant"], true, "{seen}");
+    // The certificate inventory travels in the report and lands in its own table.
+    let (_, certs) = c.call("GET", "/v1/tenants/acme/certificates", None).await;
+    assert_eq!((certs[0]["path"].as_str(), certs[0]["status"].as_str()), (Some("/etc/ssl/web.pem"), Some("ok")), "{certs}");
 
     // Renewal rotates the key. The request is proven with the CURRENT key and carries a CSR for a new one.
     let (new_key, csr) = delbert_pki::new_identity("agent-1").unwrap();

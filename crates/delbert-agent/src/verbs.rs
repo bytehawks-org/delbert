@@ -33,6 +33,10 @@ pub trait Verb {
     fn is_action(&self) -> bool {
         false
     }
+    /// Read-only verbs (`tls_watch`): drift is reported, never applied, in either mode.
+    fn is_watch(&self) -> bool {
+        false
+    }
 }
 
 // --- file -------------------------------------------------------------------

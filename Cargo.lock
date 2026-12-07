@@ -1038,6 +1038,7 @@ dependencies = [
  "if-addrs",
  "minijinja",
  "rand_core 0.6.4",
+ "rcgen",
  "regex",
  "reqwest 0.13.5",
  "rustls",
@@ -1047,11 +1048,13 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "windows-service",
  "winreg",
+ "x509-parser",
 ]
 
 [[package]]

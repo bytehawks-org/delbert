@@ -74,6 +74,8 @@ pub struct AppState {
     pub audit_anchor_file: Option<std::path::PathBuf>,
     /// SIEM sink and retention, as configured (for the status endpoint; the loops run from main).
     pub audit_export: AuditExport,
+    /// Certificate expiry alert thresholds in days, largest first (`DELBERT_CERT_ALERT_DAYS`).
+    pub cert_alert_days: Arc<Vec<i32>>,
     pub content: ContentConfig,
     /// Whether new tenants require policy approval (`DELBERT_APPROVAL_DEFAULT`).
     pub approval_default: bool,
@@ -336,6 +338,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tenants/{tenant}/agents", get(list_agents).post(create_agent))
         .route("/v1/tenants/{tenant}/agents/{agent}", put(update_agent).delete(delete_agent))
         .route("/v1/tenants/{tenant}/agents/{agent}/effective", get(effective))
+        .route("/v1/tenants/{tenant}/certificates", get(crate::certinv::list_certificates))
+        .route("/v1/tenants/{tenant}/certificates/{id}", axum::routing::delete(crate::certinv::forget_certificate))
         .route("/v1/tenants/{tenant}/agents/{agent}/remediation/force", post(crate::remediation::force).delete(crate::remediation::cancel))
         .route("/v1/tenants/{tenant}/policies", get(list_policies).post(create_policy))
         .route("/v1/tenants/{tenant}/policies/validate", post(validate_policy_dry_run))

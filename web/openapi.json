@@ -3890,6 +3890,155 @@
         ]
       }
     },
+    "/v1/tenants/{tenant}/certificates": {
+      "get": {
+        "tags": [
+          "certificates"
+        ],
+        "operationId": "list_certificates",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most rows to return (1 to 10000; default 10000).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Return the rows older (lower number) than this one.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "One status: `ok`, `expiring`, `expired`, `error`, `stale`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expiring_within_days",
+            "in": "query",
+            "description": "Certificates that expire within this many days (expired ones included).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "A name: one of the subject alternative names (exact, case ignored) or `CN=<name>` within the subject.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "headers": {
+              "x-next-after": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Present when more exist: pass it as `after`"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CertificateOut"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/certificates/{id}": {
+      "delete": {
+        "tags": [
+          "certificates"
+        ],
+        "summary": "Forget an entry (a host that is gone for good). It comes back if an agent still reports it.",
+        "operationId": "forget_certificate",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/tenants/{tenant}/changes": {
       "get": {
         "tags": [
@@ -6393,6 +6542,147 @@
           }
         }
       },
+      "CertificateOut": {
+        "type": "object",
+        "description": "One certificate of the inventory.",
+        "required": [
+          "id",
+          "agent",
+          "source",
+          "resource",
+          "path",
+          "status",
+          "sans",
+          "first_seen",
+          "last_seen"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "days_left": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "first_seen": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_seen": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "not_after": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "not_before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "path": {
+            "type": "string"
+          },
+          "renewed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "resource": {
+            "type": "string"
+          },
+          "sans": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "serial": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "description": "`tls_watch`."
+          },
+          "status": {
+            "type": "string",
+            "description": "`ok`, `expiring` (within the widest alert threshold), `expired`, `error` (the last read\nfailed: the fields are those of the last certificate seen there) or `stale` (not reported\nfor 24 hours)."
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CertificateSummary": {
+        "type": "object",
+        "description": "Certificates in the overview.",
+        "required": [
+          "total",
+          "expiring",
+          "expired",
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The last read failed (missing or unreadable file)."
+          },
+          "expired": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expiring": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Expire within the widest alert threshold."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ChangeOut": {
         "type": "object",
         "required": [
@@ -7457,7 +7747,8 @@
           "drifted",
           "silent",
           "inconsistent",
-          "attention"
+          "attention",
+          "certificates"
         ],
         "properties": {
           "agents": {
@@ -7470,6 +7761,10 @@
               "$ref": "#/components/schemas/AttentionAgent"
             },
             "description": "Inconsistent and drifted agents first, then the silent ones (longest silent first); at most 20."
+          },
+          "certificates": {
+            "$ref": "#/components/schemas/CertificateSummary",
+            "description": "The certificate inventory (`tls_watch`) of the same tenants."
           },
           "compliant": {
             "type": "integer",
@@ -8889,6 +9184,9 @@
     },
     {
       "name": "agents"
+    },
+    {
+      "name": "certificates"
     },
     {
       "name": "deliveries"

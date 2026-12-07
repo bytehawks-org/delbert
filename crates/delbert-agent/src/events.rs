@@ -255,7 +255,7 @@ mod tests {
         ResourceReport { id: id.into(), status, subject: format!("file /x/{id}"), ms: 3 }
     }
     fn report(resources: Vec<ResourceReport>) -> Report {
-        Report { resources }
+        Report { resources, ..Default::default() }
     }
     fn kinds(events: &[Event]) -> Vec<String> {
         events.iter().map(|e| format!("{}:{}", e.kind, e.resource.as_deref().unwrap_or("-"))).collect()

@@ -61,6 +61,10 @@ approval_default = false          # true: new tenants require policy approval
 # Remove events older than this many days (at least 30), up to an exported, signed anchor.
 # retention_days = 365
 
+[certificates]
+# Expiry alerts for the certificate inventory (tls_watch), days before expiry (docs/CERTIFICATES.md).
+# alert_days = "30,14,7"
+
 [auth]
 mfa_required = "admins"           # none | admins | all
 # local_login = "admins"          # with SSO in charge: only break-glass administrators keep a password

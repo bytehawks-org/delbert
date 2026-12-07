@@ -2,6 +2,9 @@
 
 ## 2026-12-07
 
+### Phase 2.8
+- **Certificate inventory (2.8 b):** new read-only verb `tls_watch` (`paths`, `warn_before`): the agent reads certificate files (PEM/DER) and reports their public fields; a missing, unreadable, expired or expiring certificate is drift, never applied. The Core keeps the inventory (migration `0032`; `GET/DELETE /v1/tenants/{t}/certificates`, `certificates` in `/v1/overview`), audits renewals (`certificate.renewed`) and raises `certificate.expiring` / `certificate.expired` once per threshold (`DELBERT_CERT_ALERT_DAYS`, default 30,14,7), which the SIEM export forwards. Console: Certificates page and dashboard card (EN/IT).
+
 ### Phase 1b
 - **Web:** Next.js 16.4.2 → 16.5.1 (seven advisories); DOMPurify overridden to 3.5.1 (Monaco's inlined copy is not affected, see web/README.md).
 - **Agent on an RPM host** (AlmaLinux 10, systemd 257, `.rpm` from nfpm): install, `package`, `service`, drift repair, upgrade, rollback, a forced release and removal ([TESTING.md](TESTING.md)). **Fixed:** `install-agent.sh` called `hostname`, which minimal RHEL-family images lack; it uses `uname -n`. On removal rpm keeps a changed `agent.env` as `agent.env.rpmsave`.

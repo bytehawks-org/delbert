@@ -1285,6 +1285,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenant}/certificates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_certificates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenant}/certificates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Forget an entry (a host that is gone for good). It comes back if an agent still reports it. */
+        delete: operations["forget_certificate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenant}/changes": {
         parameters: {
             query?: never;
@@ -1941,6 +1974,60 @@ export interface components {
             renew_issued_before?: number | null;
             retiring: string[];
         };
+        /** @description One certificate of the inventory. */
+        CertificateOut: {
+            agent: string;
+            /** Format: int64 */
+            days_left?: number | null;
+            error?: string | null;
+            /** Format: int64 */
+            first_seen: number;
+            /** Format: int64 */
+            id: number;
+            issuer?: string | null;
+            /** Format: int64 */
+            last_seen: number;
+            /** Format: int64 */
+            not_after?: number | null;
+            /**
+             * Format: int64
+             * @description Unix seconds.
+             */
+            not_before?: number | null;
+            path: string;
+            /** Format: int64 */
+            renewed_at?: number | null;
+            resource: string;
+            sans: string[];
+            serial?: string | null;
+            sha256?: string | null;
+            /** @description `tls_watch`. */
+            source: string;
+            /**
+             * @description `ok`, `expiring` (within the widest alert threshold), `expired`, `error` (the last read
+             *     failed: the fields are those of the last certificate seen there) or `stale` (not reported
+             *     for 24 hours).
+             */
+            status: string;
+            subject?: string | null;
+        };
+        /** @description Certificates in the overview. */
+        CertificateSummary: {
+            /**
+             * Format: int64
+             * @description The last read failed (missing or unreadable file).
+             */
+            error: number;
+            /** Format: int64 */
+            expired: number;
+            /**
+             * Format: int64
+             * @description Expire within the widest alert threshold.
+             */
+            expiring: number;
+            /** Format: int64 */
+            total: number;
+        };
         ChangeOut: {
             /** @description False for a removal that was reported but not applied (`prune` is off). */
             applied: boolean;
@@ -2307,6 +2394,8 @@ export interface components {
             agents: number;
             /** @description Inconsistent and drifted agents first, then the silent ones (longest silent first); at most 20. */
             attention: components["schemas"]["AttentionAgent"][];
+            /** @description The certificate inventory (`tls_watch`) of the same tenants. */
+            certificates: components["schemas"]["CertificateSummary"];
             /** Format: int64 */
             compliant: number;
             /** Format: int64 */
@@ -5691,6 +5780,79 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_certificates: {
+        parameters: {
+            query?: {
+                /** @description Most rows to return (1 to 10000; default 10000). */
+                limit?: number;
+                /** @description Return the rows older (lower number) than this one. */
+                after?: number;
+                /** @description One status: `ok`, `expiring`, `expired`, `error`, `stale`. */
+                status?: string;
+                agent?: string;
+                /** @description Certificates that expire within this many days (expired ones included). */
+                expiring_within_days?: number;
+                /** @description A name: one of the subject alternative names (exact, case ignored) or `CN=<name>` within the subject. */
+                name?: string;
+            };
+            header?: never;
+            path: {
+                tenant: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    /** @description Present when more exist: pass it as `after` */
+                    "x-next-after"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificateOut"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    forget_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

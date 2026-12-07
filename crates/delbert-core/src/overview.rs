@@ -46,6 +46,8 @@ pub struct Overview {
     pub inconsistent: i64,
     /// Inconsistent and drifted agents first, then the silent ones (longest silent first); at most 20.
     pub attention: Vec<AttentionAgent>,
+    /// The certificate inventory (`tls_watch`) of the same tenants.
+    pub certificates: crate::certinv::CertificateSummary,
 }
 
 #[utoipa::path(get, path = "/v1/overview", tag = "agents", security(("bearer" = [])), params(OverviewQuery), responses((status = 200, body = Overview)))]
@@ -87,5 +89,6 @@ pub async fn overview(State(st): State<AppState>, Authn(user): Authn, Query(q): 
             AttentionAgent { tenant, name, state: state.into(), reported_at }
         })
         .collect();
-    Ok(Json(Overview { tenants, agents, compliant, drifted, silent, inconsistent, attention }))
+    let certificates = crate::certinv::summary(&st.pool, &scope, st.cert_alert_days.iter().copied().max().unwrap_or(30)).await?;
+    Ok(Json(Overview { tenants, agents, compliant, drifted, silent, inconsistent, attention, certificates }))
 }

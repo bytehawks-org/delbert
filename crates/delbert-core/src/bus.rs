@@ -323,13 +323,16 @@ async fn store_report(state: &AppState, tenant: &str, agent: &str, report: &serd
     // The host facts travel inside the report but are kept apart: the report is replaced by every
     // cycle, the facts only by a report that carries them.
     let facts = report.get("facts").and_then(crate::facts::sanitize);
+    // The certificate inventory too: it has a table of its own (certinv.rs).
+    let certificates = report.get("certificates").filter(|c| c.is_array()).cloned();
     let mut report = report.clone();
     if let Some(object) = report.as_object_mut() {
         object.remove("facts");
+        object.remove("certificates");
     }
     let report = &report;
     // Unknown agents are ignored: reports never create anything.
-    sqlx::query(
+    let stored = sqlx::query(
         "INSERT INTO agent_reports (agent_id, version, compliant, report, facts, facts_at) \
          SELECT a.id, $3, $4, $5, $6::jsonb, CASE WHEN $6::jsonb IS NULL THEN NULL ELSE now() END \
          FROM agents a JOIN tenants t ON t.id = a.tenant_id WHERE t.name = $1 AND a.name = $2 \
@@ -345,7 +348,15 @@ async fn store_report(state: &AppState, tenant: &str, agent: &str, report: &serd
     .bind(report)
     .bind(facts)
     .execute(&state.pool)
-    .await?;
+    .await?
+    .rows_affected()
+        > 0;
+    // Only a report newer than the one kept may change the inventory (a delayed one is ignored).
+    if let (true, Some(list)) = (stored, &certificates) {
+        if let Err(e) = crate::certinv::store(&state.pool, tenant, agent, list).await {
+            tracing::warn!("cannot store the certificate inventory of {tenant}/{agent}: {e}");
+        }
+    }
     // Back to consistent: a release the agent has obeyed is over.
     if !report.get("remediation").is_some_and(serde_json::Value::is_object) {
         sqlx::query("UPDATE agents a SET force_version = NULL, force_id = NULL, forced_by = NULL, forced_at = NULL FROM tenants t WHERE t.id = a.tenant_id AND t.name = $1 AND a.name = $2 AND a.force_id IS NOT NULL")

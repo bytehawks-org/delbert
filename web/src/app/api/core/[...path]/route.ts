@@ -38,6 +38,7 @@ const ALLOWED: Record<string, RegExp[]> = {
     new RegExp(`^/v1/globals/variables/${SEG}$`),
     new RegExp(`^/v1/(users|roles|sso/providers|content/sources|tenants|proxies)/${SEG}$`),
     new RegExp(`^${T}/agents/${SEG}$`),
+    new RegExp(`^${T}/certificates/[0-9]+$`),
     new RegExp(`^/v1/users/${SEG}/(mfa|sessions)$`),
     new RegExp(`^/v1/me/(tokens|sessions)/${SEG}$`),
     new RegExp(`^/v1/users/${SEG}/tokens/${SEG}$`),

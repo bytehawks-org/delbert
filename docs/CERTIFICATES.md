@@ -1,6 +1,6 @@
 # Delbert - Secrets v2 and certificate delegation
 
-Design (written 2026-12-07, approved by the owner the same day). Nothing in this file is implemented yet; the order is in [PLAN.md](PLAN.md) phase 2.8. Delbert stays **without a public CA**: the internal PKI ([ROTATION.md](ROTATION.md)) only identifies Delbert's own components. Certificates for the services on the endpoints (web servers, mail, LDAP, databases...) come from an external CA, preferably through ACME (RFC 8555), and Delbert's job is to **delegate** their issuance and renewal to the endpoints, to deliver them where they are needed and to know at every moment what is installed and when it expires.
+Design (written 2026-12-07, approved by the owner the same day); the order is in [PLAN.md](PLAN.md) phase 2.8. **Implemented:** part 5 (`tls_watch`) and part 6 (inventory and alerts), 2.8 (b), on 2026-12-07, with the differences noted in those parts. The rest is design. Delbert stays **without a public CA**: the internal PKI ([ROTATION.md](ROTATION.md)) only identifies Delbert's own components. Certificates for the services on the endpoints (web servers, mail, LDAP, databases...) come from an external CA, preferably through ACME (RFC 8555), and Delbert's job is to **delegate** their issuance and renewal to the endpoints, to deliver them where they are needed and to know at every moment what is installed and when it expires.
 
 ## Why now
 
@@ -161,6 +161,7 @@ resources:
 - `tls_watch` is read-only: it reads certificate files (PEM/DER) and reports them to the inventory. It is **non-compliant** (not failed) when a certificate expires within `warn_before`, is already expired or is missing. It never changes anything and never runs anything.
 - The first issuance (`certbot certonly`) stays a manual step or a `command` resource for hosts that enabled `command` locally; renewals come from the certbot package's own timer.
 - Also useful without any tool: `tls_watch` on any certificate a host has (an appliance's certificate copied by hand, a Java keystore exported to PEM).
+- **As built:** [POLICY.md](POLICY.md) "Certificates". `warn_before` takes `<n>d` or `<n>h`; a certificate not valid yet is drift too; in apply mode the drift is reported, nothing is applied, and the resource cannot notify. Tested with generated certificates (agent unit tests); certbot itself was not run.
 
 ## Part 6 - Inventory and alerts (Core)
 
@@ -168,6 +169,7 @@ resources:
 - API: `GET /v1/tenants/{t}/certificates?expiring_within=30d&status=...` (keyset-paged, filters), `GET /v1/certificates/summary` for the overview.
 - Console: certificates page (filter by expiry, host, issuer, name), badge in the fleet overview, links to the agent and to the policy.
 - Alerts: `certificate.expiring` (thresholds as for secrets), `certificate.failed`, `certificate.renewed` in the audit trail and the SIEM sink; nothing is sent by e-mail by the Core (the SIEM decides).
+- **As built** (migration `0032`, `certinv.rs`): source `tls_watch` only for now. Every report that carries the inventory replaces the agent's rows: a path no longer reported leaves the inventory (its resource left the policy); a missing or unreadable file keeps the last certificate seen there with `error`. `status` is computed when read: `stale` after 24 hours without a report, then `error`, `expired`, `expiring` (within the widest threshold), `ok`. Thresholds are one setting for the installation (`DELBERT_CERT_ALERT_DAYS`, default `30,14,7`), not per tenant yet. An hourly job raises `certificate.expiring` / `certificate.expired` once per threshold (outcome `warning`, actor `system`); a renewal resets it and is audited as `certificate.renewed` by the agent. `DELETE .../certificates/{id}` forgets an entry (`agents:write`, audited). Read with `agents:read`; the overview counts `expiring`, `expired`, `error`. Console: the Certificates page and a dashboard card. Not done: `certificate.failed` (it belongs to the `certificate` verb), filters by issuer, per-tenant thresholds.
 
 ## Security notes
 

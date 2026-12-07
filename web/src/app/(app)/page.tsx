@@ -26,7 +26,7 @@ export default async function Dashboard() {
     api.GET("/v1/content/sources").then(unwrap),
   ]);
   // The overview is one query over every tenant the user can reach (no per-tenant requests, no cap).
-  const { tenants = 0, agents = 0, compliant = 0, drifted = 0, silent = 0, attention = [] } = overview ?? {};
+  const { tenants = 0, agents = 0, compliant = 0, drifted = 0, silent = 0, attention = [], certificates } = overview ?? {};
   const failingSources = (sources ?? []).filter((s) => s.last_error);
 
   return (
@@ -107,6 +107,32 @@ export default async function Dashboard() {
                 );
               })}
             </Table>
+          </Card>
+        )}
+
+        {certificates && certificates.total > 0 && (
+          <Card id="certificates" title={t("certificates")}>
+            <ul className="space-y-2 text-sm">
+              {(
+                [
+                  ["expired", certificates.expired],
+                  ["expiring", certificates.expiring],
+                  ["error", certificates.error],
+                ] as const
+              ).map(([key, count]) => (
+                <li key={key} className="flex items-center justify-between">
+                  <Link href={`/certificates?status=${key}`} className="text-accent hover:underline">
+                    {t(`cert.${key}`)}
+                  </Link>
+                  <Badge tone={count ? "bad" : "ok"}>{count}</Badge>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-sm">
+              <Link href="/certificates" className="text-accent hover:underline">
+                {t("allCertificates", { count: certificates.total })} →
+              </Link>
+            </p>
           </Card>
         )}
 

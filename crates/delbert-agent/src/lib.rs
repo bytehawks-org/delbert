@@ -21,6 +21,7 @@ pub mod remediation;
 pub mod runner;
 pub mod system;
 pub mod state;
+pub mod tlswatch;
 pub mod verbs;
 #[cfg(windows)]
 pub mod winsvc;
