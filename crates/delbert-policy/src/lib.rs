@@ -153,7 +153,8 @@ pub struct Resource {
     /// When a later policy version no longer declares this file, link or directory, the agent
     /// removes it (only what it applied itself, after a clean cycle). `true` keeps it. For `file`
     /// (file, link, directory), `copy`, `template`, `get_url`, `cron` (the job's file) and
-    /// `sysctl` (the boot file).
+    /// `sysctl` (the boot file), `block_in_file` (the block and its markers) and `mount` (unmounted, its
+    /// fstab line removed).
     #[serde(default)]
     pub keep_if_absent_in_policy: bool,
     /// What to do when this (service) resource fails or does not come up after a policy update

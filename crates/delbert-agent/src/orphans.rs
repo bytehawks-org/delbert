@@ -11,8 +11,10 @@
 //!   e.g. its `when` was false, is not recorded);
 //! - nothing is removed in a cycle with a failed resource: the old record is kept and the next clean
 //!   cycle removes;
-//! - a directory is removed only if empty; lines, blocks and mounts are never removed (declare
-//!   `state: absent`);
+//! - a directory is removed only if empty; a block (`block_in_file`) is removed with its markers and
+//!   the rest of the file stays; a mount is unmounted and its `/etc/fstab` line removed (a busy
+//!   filesystem fails the removal, fstab stays, the next cycle retries); single lines
+//!   (`line_in_file`) are never removed (declare `state: absent`);
 //! - a path still declared by any resource (even under another id, or with a `when` that is false on
 //!   this host) is not an orphan.
 
@@ -29,6 +31,10 @@ pub enum Kind {
     File,
     Directory,
     Link,
+    /// A marked block inside a file; the record key is `block:<path>#<marker>`.
+    Block,
+    /// A mount point; the record key is `mount:<path>`.
+    Mount,
 }
 
 /// A path the last applied policy managed.
@@ -37,20 +43,50 @@ pub struct Managed {
     pub kind: Kind,
     /// `keep_if_absent_in_policy` of the declaring resource.
     pub keep: bool,
+    /// Blocks and mounts: the file or mount point (the record key also carries the marker).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Blocks: the marker template, needed to find the block again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marker: Option<String>,
 }
 
-/// Path and kind a resource manages, if it manages one that can be removed. Besides the file
-/// verbs: a download, a cron job (its file in `/etc/cron.d`) and the boot file of a kernel
-/// parameter (the running value is left as it is).
-fn managed_path(r: &Resource) -> Option<(String, Kind)> {
-    use delbert_policy::Presence;
+/// What a resource manages that can be removed, and the key it is recorded under.
+struct Item {
+    key: String,
+    kind: Kind,
+    path: Option<String>,
+    marker: Option<String>,
+}
+
+impl Item {
+    fn plain(path: String, kind: Kind) -> Self {
+        Item { key: path, kind, path: None, marker: None }
+    }
+    fn managed(self, keep: bool) -> (String, Managed) {
+        (self.key, Managed { kind: self.kind, keep, path: self.path, marker: self.marker })
+    }
+}
+
+/// What a resource manages, if it manages something that can be removed. Besides the file
+/// verbs: a download, a cron job (its file in `/etc/cron.d`), the boot file of a kernel
+/// parameter (the running value is left as it is), a marked block and a mount.
+fn managed_item(r: &Resource) -> Option<Item> {
+    use delbert_policy::{MountState, Presence};
     if let Some(f) = &r.file {
         return match f.state {
-            FileState::File => Some((f.path.clone(), Kind::File)),
-            FileState::Directory => Some((f.path.clone(), Kind::Directory)),
-            FileState::Link => Some((f.path.clone(), Kind::Link)),
+            FileState::File => Some(Item::plain(f.path.clone(), Kind::File)),
+            FileState::Directory => Some(Item::plain(f.path.clone(), Kind::Directory)),
+            FileState::Link => Some(Item::plain(f.path.clone(), Kind::Link)),
             FileState::Absent => None,
         };
+    }
+    if let Some(b) = r.block_in_file.as_ref().filter(|b| b.state == Presence::Present) {
+        let marker = b.marker().to_string();
+        return Some(Item { key: format!("block:{}#{marker}", b.path), kind: Kind::Block, path: Some(b.path.clone()), marker: Some(marker) });
+    }
+    if let Some(m) = r.mount.as_ref().filter(|m| m.state != MountState::Absent) {
+        return Some(Item { key: format!("mount:{}", m.path), kind: Kind::Mount, path: Some(m.path.clone()), marker: None });
     }
     let file = if let Some(c) = &r.copy {
         c.dest.clone()
@@ -65,12 +101,12 @@ fn managed_path(r: &Resource) -> Option<(String, Kind)> {
     } else {
         return None;
     };
-    Some((file, Kind::File))
+    Some(Item::plain(file, Kind::File))
 }
 
-/// Every path the policy declares, applicable on this host or not.
-fn declared(resources: &[Resource]) -> BTreeMap<String, (Kind, bool)> {
-    resources.iter().filter_map(|r| managed_path(r).map(|(p, k)| (p, (k, r.keep_if_absent_in_policy)))).collect()
+/// Every key the policy declares, applicable on this host or not.
+fn declared(resources: &[Resource]) -> BTreeMap<String, Managed> {
+    resources.iter().filter_map(|r| managed_item(r).map(|i| i.managed(r.keep_if_absent_in_policy))).collect()
 }
 
 /// The record after a clean cycle: what applied now, plus what was recorded before and is still
@@ -79,17 +115,45 @@ fn next(old: &BTreeMap<String, Managed>, resources: &[Resource], report: &Report
     let applied = |id: &str| report.resources.iter().any(|x| x.id == id && matches!(x.status, Status::Compliant | Status::Changed(_)));
     let mut out = BTreeMap::new();
     for r in resources {
-        let Some((path, kind)) = managed_path(r) else { continue };
+        let Some(item) = managed_item(r) else { continue };
+        let (key, managed) = item.managed(r.keep_if_absent_in_policy);
         if applied(&r.id) {
-            out.insert(path, Managed { kind, keep: r.keep_if_absent_in_policy });
-        } else if let Some(previous) = old.get(&path) {
-            out.entry(path).or_insert_with(|| previous.clone());
+            out.insert(key, managed);
+        } else if let Some(previous) = old.get(&key) {
+            out.entry(key).or_insert_with(|| previous.clone());
         }
     }
     out
 }
 
-fn remove(ctx: &Ctx, path: &str, kind: Kind) -> Status {
+/// Remove a block or a mount through its own verb with `state: absent`.
+fn remove_with(ctx: &Ctx, verb: &dyn crate::verbs::Verb) -> Status {
+    use crate::verbs::Check;
+    match verb.check(ctx) {
+        Ok(Check::Compliant) => Status::Compliant,
+        Ok(Check::Drift(_)) => match verb.apply(ctx) {
+            Ok(()) => Status::Changed(vec!["removed: no longer in the policy".into()]),
+            Err(e) => Status::Failed(format!("cannot remove: {e:#}")),
+        },
+        Err(e) => Status::Failed(format!("cannot remove: {e:#}")),
+    }
+}
+
+fn remove(ctx: &Ctx, key: &str, m: &Managed) -> Status {
+    use delbert_policy::{BlockInFileSpec, MountSpec, MountState, Presence};
+    let kind = m.kind;
+    match kind {
+        Kind::Block => {
+            let (Some(path), Some(marker)) = (&m.path, &m.marker) else { return Status::Compliant };
+            return remove_with(ctx, &BlockInFileSpec { path: path.clone(), block: String::new(), marker: Some(marker.clone()), state: Presence::Absent });
+        }
+        Kind::Mount => {
+            let Some(path) = &m.path else { return Status::Compliant };
+            return remove_with(ctx, &MountSpec { path: path.clone(), src: None, fstype: None, opts: None, state: MountState::Absent, dump: 0, passno: 0 });
+        }
+        Kind::File | Kind::Directory | Kind::Link => {}
+    }
+    let path = key;
     let real = ctx.path(path);
     let Ok(meta) = fs::symlink_metadata(&real) else {
         return Status::Compliant; // already gone
@@ -98,6 +162,7 @@ fn remove(ctx: &Ctx, path: &str, kind: Kind) -> Status {
         (Kind::Directory, true) => fs::remove_dir(&real),
         (Kind::Directory, false) | (Kind::File | Kind::Link, true) => return Status::Compliant, // not what we created: leave it
         (Kind::File | Kind::Link, false) => fs::remove_file(&real),
+        (Kind::Block | Kind::Mount, _) => unreachable!("handled above"),
     };
     match result {
         Ok(()) => Status::Changed(vec!["removed: no longer in the policy".into()]),
@@ -119,7 +184,7 @@ pub fn commit(ctx: &Ctx, resources: &[Resource], old: &BTreeMap<String, Managed>
             continue;
         }
         let started = std::time::Instant::now();
-        let status = remove(ctx, path, m.kind);
+        let status = remove(ctx, path, m);
         if matches!(status, Status::Compliant) {
             continue; // nothing there: no entry
         }
@@ -128,8 +193,11 @@ pub fn commit(ctx: &Ctx, resources: &[Resource], old: &BTreeMap<String, Managed>
             Kind::File => "file",
             Kind::Directory => "directory",
             Kind::Link => "link",
+            Kind::Block => "block",
+            Kind::Mount => "mount",
         };
-        report.resources.push(ResourceReport { id: format!("removed:{path}"), status, subject: format!("remove {verb} {path}"), ms });
+        let target = m.path.as_deref().unwrap_or(path);
+        report.resources.push(ResourceReport { id: format!("removed:{path}"), status, subject: format!("remove {verb} {target}"), ms });
     }
     // A removal that failed must be retried: keep it recorded.
     let mut record = next(old, resources, report);
@@ -243,5 +311,50 @@ mod tests {
         assert!(tmp.path().join("etc/cron.d/keepme").exists() && tmp.path().join("etc/cron.d/foreign").exists());
         assert_eq!(fs::read_to_string(tmp.path().join("proc/sys/vm/swappiness")).unwrap(), "10\n");
         assert_eq!(record.keys().map(String::as_str).collect::<Vec<_>>(), vec!["/opt/marker"]);
+    }
+
+    #[test]
+    fn a_block_and_a_mount_go_when_the_policy_drops_them_and_a_busy_mount_is_retried() {
+        use crate::runner::FakeRunner;
+        use std::sync::Arc;
+        let tmp = tempfile::tempdir().unwrap();
+        for d in ["etc", "proc", "srv/share"] {
+            fs::create_dir_all(tmp.path().join(d)).unwrap();
+        }
+        fs::write(tmp.path().join("etc/ssh_config"), "Host *\n  Port 22\n").unwrap();
+        fs::write(tmp.path().join("etc/fstab"), "/dev/sda1 / ext4 defaults 0 1\n").unwrap();
+        fs::write(tmp.path().join("proc/mounts"), "/dev/sda1 / ext4 rw 0 0\n").unwrap();
+        // The first umount finds the filesystem busy, the second one works.
+        let runner = Arc::new(FakeRunner::new(vec![(&["umount"], 32, "target is busy"), (&["umount"], 0, "")]));
+        let mut ctx = Ctx::new(tmp.path().to_path_buf(), "artifacts".into());
+        ctx.runner = runner.clone();
+        let v1 = policy(concat!(
+            "    - id: blk\n      block_in_file: { path: /etc/ssh_config, block: \"Host git\\n  User git\", marker: \"# {mark} git\" }\n",
+            "    - id: kept\n      keep_if_absent_in_policy: true\n      block_in_file: { path: /etc/ssh_config, block: \"Host keep\" , marker: \"# {mark} keep\" }\n",
+            "    - id: share\n      mount: { path: /srv/share, src: \"nas.example.com:/export\", fstype: nfs, opts: ro, state: present }\n",
+        ));
+        let (report, record) = cycle(&ctx, &v1, &BTreeMap::new());
+        assert!(!report.has_failures(), "{:?}", report.resources.iter().map(|r| &r.status).collect::<Vec<_>>());
+        assert_eq!(record.keys().map(String::as_str).collect::<Vec<_>>(), vec!["block:/etc/ssh_config## {mark} git", "block:/etc/ssh_config## {mark} keep", "mount:/srv/share"]);
+        // Mounted since (by hand or at boot).
+        fs::write(tmp.path().join("proc/mounts"), "/dev/sda1 / ext4 rw 0 0\nnas.example.com:/export /srv/share nfs ro 0 0\n").unwrap();
+
+        // Version 2 drops all three: the block goes, the keeper stays, the busy mount fails and stays recorded.
+        let v2 = policy("    - id: other\n      file: { path: /etc/marker }\n");
+        let (report, record) = cycle(&ctx, &v2, &record);
+        let ssh = fs::read_to_string(tmp.path().join("etc/ssh_config")).unwrap();
+        assert!(!ssh.contains("Host git") && !ssh.contains("# BEGIN git"), "{ssh}");
+        assert!(ssh.contains("Host keep") && ssh.starts_with("Host *\n  Port 22\n"), "{ssh}");
+        let gone = report.resources.iter().find(|r| r.id == "removed:mount:/srv/share").unwrap();
+        assert!(matches!(gone.status, Status::Failed(_)) && gone.subject == "remove mount /srv/share");
+        assert!(fs::read_to_string(tmp.path().join("etc/fstab")).unwrap().contains("/srv/share"), "fstab untouched while busy");
+        assert!(record.contains_key("mount:/srv/share") && !record.contains_key("block:/etc/ssh_config## {mark} git"));
+
+        // Next cycle: umount works, the fstab line goes, the record forgets it.
+        let (report, record) = cycle(&ctx, &v2, &record);
+        assert!(!report.has_failures());
+        assert!(!fs::read_to_string(tmp.path().join("etc/fstab")).unwrap().contains("/srv/share"));
+        assert_eq!(record.keys().map(String::as_str).collect::<Vec<_>>(), vec!["/etc/marker"]);
+        assert_eq!(runner.calls(), vec!["umount /srv/share", "umount /srv/share"]);
     }
 }

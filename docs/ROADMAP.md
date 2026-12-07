@@ -125,7 +125,7 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | MVP exit criteria ([PLAN.md](PLAN.md) phase 0): CI green, backup/restore drill, agent on real systemd, chart on K3s: done 2026-11-15; open: signed packages and the first tag `v0.1.0` | partial | 2026-11-15 |
 | New verbs in the console: form/snippets and schema completion in the policy editor (the YAML editor and the validation already accept them) | to-do | 2026-11-10 |
 | Orphans for the new verbs: a cron job, a download and a sysctl boot file are removed when they leave the policy | complete | 2026-11-15 |
-| Orphans: a block or a mount that leaves the policy stays (needs `state: absent`) | to-do | 2026-11-15 |
+| Orphans: a block or a mount that leaves the policy is removed (`keep_if_absent_in_policy` keeps it; a busy mount is retried) | complete | 2026-12-07 |
 | Agent: only signed policies on the real system: `apply` of an unsigned file needs a sandbox root or the local opt-in `DELBERT_ALLOW_LOCAL_POLICY` | complete | 2026-11-15 |
 | RBAC v2 design: tenant-scoped roles, `resource:action` permissions, optional per-tenant four-eyes approval ([RBAC.md](RBAC.md)) | complete | 2026-10-23 |
 | RBAC v2: tenant-scoped assignments, `resource:action` permissions, built-in roles, delegated tenant administration (migration `0010`) | complete | 2026-10-23 |
