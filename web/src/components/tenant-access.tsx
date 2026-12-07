@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Badge, Cell, Row, Table } from "@/components/ui";
 import { callCore } from "@/lib/mutate";
 
-type Assignment = { username: string; role: string };
+type Assignment = { username: string; role: string; source?: string };
 
 const field = "rounded-md border border-border bg-surface px-2 py-1.5";
 const button = "rounded-md border border-border px-2 py-1 text-xs hover:bg-surface";
@@ -36,8 +36,10 @@ export function TenantAccess({
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const base = `/v1/tenants/${encodeURIComponent(tenant)}`;
 
-  const byUser = new Map<string, string[]>();
-  for (const a of assignments) byUser.set(a.username, [...(byUser.get(a.username) ?? []), a.role]);
+  // Roles per user; an SSO role (`sso:<provider>`) is rewritten at each login and not edited here.
+  const byUser = new Map<string, Assignment[]>();
+  for (const a of assignments) byUser.set(a.username, [...(byUser.get(a.username) ?? []), a]);
+  const manual = (held: Assignment[]) => held.filter((a) => !a.source || a.source === "manual").map((a) => a.role);
 
   async function save(username: string, chosen: string[]) {
     setError(null);
@@ -123,9 +125,12 @@ export function TenantAccess({
                 editor
               ) : (
                 <ul className="flex flex-wrap gap-1">
-                  {held.map((r) => (
-                    <li key={r}>
-                      <Badge>{r}</Badge>
+                  {held.map((a) => (
+                    <li key={`${a.role}/${a.source ?? ""}`}>
+                      <Badge>
+                        {a.role}
+                        {a.source && a.source !== "manual" && <span className="ml-1 opacity-70">· {a.source}</span>}
+                      </Badge>
                     </li>
                   ))}
                 </ul>
@@ -134,7 +139,7 @@ export function TenantAccess({
             <Cell>
               {canAssign && editing !== name && (
                 <div className="flex gap-2">
-                  <button type="button" className={button} onClick={() => start(name, held)}>
+                  <button type="button" className={button} onClick={() => start(name, manual(held))}>
                     {t("edit")}
                   </button>
                   <button

@@ -111,7 +111,7 @@ fn as_text(value: &Value) -> String {
 
 // --- API: administration -------------------------------------------------------------------
 
-#[utoipa::path(get, path = "/v1/tenants/{tenant}/deliveries", tag = "deliveries", security(("bearer" = [])),
+#[utoipa::path(get, path = "/v1/tenants/{tenant}/deliveries", operation_id = "list_deliveries", tag = "deliveries", security(("bearer" = [])),
     params(("tenant" = String, Path)), responses((status = 200, body = Vec<DeliveryOut>), (status = 404)))]
 pub async fn list(
     State(st): State<AppState>,
@@ -128,7 +128,7 @@ pub async fn list(
     Ok(Json(rows.into_iter().map(out).collect()))
 }
 
-#[utoipa::path(get, path = "/v1/tenants/{tenant}/deliveries/{name}", tag = "deliveries", security(("bearer" = [])),
+#[utoipa::path(get, path = "/v1/tenants/{tenant}/deliveries/{name}", operation_id = "get_delivery", tag = "deliveries", security(("bearer" = [])),
     params(("tenant" = String, Path), ("name" = String, Path)), responses((status = 200, body = DeliveryOut), (status = 404)))]
 pub async fn get(
     State(st): State<AppState>,
@@ -147,7 +147,7 @@ pub async fn get(
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "delivery not found".into()))
 }
 
-#[utoipa::path(put, path = "/v1/tenants/{tenant}/deliveries/{name}", tag = "deliveries", security(("bearer" = [])),
+#[utoipa::path(put, path = "/v1/tenants/{tenant}/deliveries/{name}", operation_id = "put_delivery", tag = "deliveries", security(("bearer" = [])),
     params(("tenant" = String, Path), ("name" = String, Path)), request_body = NewDelivery,
     responses((status = 201, description = "Created"), (status = 200, description = "Updated"), (status = 404, description = "Unknown tenant or agent"), (status = 422)))]
 pub async fn put(
@@ -205,7 +205,7 @@ pub async fn put(
     })
 }
 
-#[utoipa::path(delete, path = "/v1/tenants/{tenant}/deliveries/{name}", tag = "deliveries", security(("bearer" = [])),
+#[utoipa::path(delete, path = "/v1/tenants/{tenant}/deliveries/{name}", operation_id = "delete_delivery", tag = "deliveries", security(("bearer" = [])),
     params(("tenant" = String, Path), ("name" = String, Path)), responses((status = 204), (status = 404)))]
 pub async fn delete(
     State(st): State<AppState>,
@@ -358,7 +358,7 @@ async fn build(
 
 /// Bundle fetch: `Authorization: Delbert-Agent <base64 of the proof JSON>`, proof kind
 /// `delivery` over the delivery name.
-#[utoipa::path(get, path = "/v1/agent/{tenant}/{agent}/deliveries/{name}", tag = "deliveries",
+#[utoipa::path(get, path = "/v1/agent/{tenant}/{agent}/deliveries/{name}", operation_id = "fetch_delivery", tag = "deliveries",
     params(("tenant" = String, Path), ("agent" = String, Path), ("name" = String, Path)),
     responses((status = 200, body = DeliveryBundle), (status = 401), (status = 404), (status = 409, description = "A secret or file of the delivery is missing"), (status = 422)))]
 pub async fn fetch(

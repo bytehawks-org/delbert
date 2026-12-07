@@ -46,12 +46,15 @@ Ordered by value; each maps to an existing or planned API.
 | Tenants | list, create, settings (approval), delete | delete missing |
 | Agents | list with filters (group, proxy, compliance), detail: last report **per resource**, groups, certificate expiry, proxy, effective version vs reported | pagination/filters; report detail |
 | Enrollment | keys with TTL/uses/groups, one-time display, revoke | exists |
-| Policies | list, **YAML editor with JSON Schema validation**, version history and diff, impact/conflict preview, submit/approve/activate/rollback | schema endpoint, versions, diff, approval, preview |
+| Policies | list, **YAML editor with JSON Schema validation** and snippets for every implemented verb (`web/src/lib/snippets.ts`, validated by `delbert-policy/tests/snippets.rs`), version history and diff, impact/conflict preview, submit/approve/activate/rollback, deactivate | schema endpoint, versions, diff, approval, preview |
 | Secrets | names, set (write-only form, never displayed back), delete | exists |
-| Artifacts | upload, versions, hashes, origin (own / inherited / overrides shared); where used still open | usage lookup |
+| Artifacts | upload, versions, hashes, origin (own / inherited / overrides shared), delete (retire; refused while in use) | exists |
 | Shared | platform artifacts and variables (constants) every tenant inherits | exists |
 | Variables | tenant, group and agent layers on the tenant page; the agent page shows each variable's origin and the rendered templates | exists |
 | Proxies | create (one-time key), status, agents, last seen | exists |
+| Agent detail (since 2.4) | facts, recent events (`agent:<tenant>/<name>` in the audit), remediation (force release of a quarantined version, with a note, or withdraw it) | exists |
+| Deliveries | per tenant: name, agent (the Operator identity), secrets, files; create, edit, delete | exists |
+| Keys and PKI (`/keys`, `keys:read`) | policy signing keys, the agent CA, the secrets key and a reseal, audit anchors and "anchor now" | exists |
 | Users and roles | users, MFA state, assignments with scope, **permission matrix** editor | RBAC v2 |
 | Audit | search and filter, event detail, chain verification, export | `GET /v1/audit` missing |
 

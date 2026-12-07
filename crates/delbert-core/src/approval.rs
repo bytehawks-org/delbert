@@ -129,7 +129,7 @@ pub async fn list_versions(
         "SELECT v.version, v.created_by, (EXTRACT(EPOCH FROM v.created_at))::bigint, \
            (SELECT e.event FROM policy_version_events e WHERE e.policy_id = v.policy_id AND e.version = v.version \
             AND e.event IN ('submitted', 'approved', 'rejected') ORDER BY e.id DESC LIMIT 1), \
-           COALESCE(p.active_version = v.version, false) \
+           COALESCE(p.active AND p.active_version = v.version, false) \
          FROM policies p JOIN policy_versions v ON v.policy_id = p.id WHERE p.tenant_id = $1 AND p.name = $2 AND v.version < $3 ORDER BY v.version DESC LIMIT $4",
     )
     .bind(tid)
@@ -161,7 +161,7 @@ pub async fn get_version(State(st): State<AppState>, Authn(user): Authn, Path((t
         "SELECT v.version, v.created_by, (EXTRACT(EPOCH FROM v.created_at))::bigint, \
            (SELECT e.event FROM policy_version_events e WHERE e.policy_id = v.policy_id AND e.version = v.version \
             AND e.event IN ('submitted', 'approved', 'rejected') ORDER BY e.id DESC LIMIT 1), \
-           COALESCE(p.active_version = v.version, false), v.yaml, p.id \
+           COALESCE(p.active AND p.active_version = v.version, false), v.yaml, p.id \
          FROM policies p JOIN policy_versions v ON v.policy_id = p.id WHERE p.tenant_id = $1 AND p.name = $2 AND v.version = $3",
     )
     .bind(tid)
@@ -199,7 +199,8 @@ struct Locked {
 
 async fn lock(tx: &mut Tx<'_>, tid: Uuid, name: &str, version: i64) -> ApiResult<Locked> {
     let row: Option<(Uuid, Option<i64>, bool)> = sqlx::query_as(
-        "SELECT p.id, p.active_version, t.approval_required FROM policies p JOIN tenants t ON t.id = p.tenant_id \
+        // A deactivated policy (`DELETE`) has no live version: any version may bring it back.
+        "SELECT p.id, CASE WHEN p.active THEN p.active_version END, t.approval_required FROM policies p JOIN tenants t ON t.id = p.tenant_id \
          WHERE p.tenant_id = $1 AND p.name = $2 FOR UPDATE OF p",
     )
     .bind(tid)

@@ -13,7 +13,7 @@ import { canAnywhere, canGlobal } from "@/lib/perm";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { me } = await requireMe();
   const t = await getTranslations();
-  const granted = [canGlobal(me, "users:read") && "users", canGlobal(me, "roles:read") && "roles", canGlobal(me, "sso:read") && "sso", canAnywhere(me, "content:read") && "content", canGlobal(me, "globals:read") && "globals"].filter((x): x is string => !!x);
+  const granted = [canGlobal(me, "users:read") && "users", canGlobal(me, "roles:read") && "roles", canGlobal(me, "sso:read") && "sso", canAnywhere(me, "content:read") && "content", canGlobal(me, "globals:read") && "globals", canGlobal(me, "keys:read") && "keys"].filter((x): x is string => !!x);
   return (
     <>
       <a href="#content" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2">

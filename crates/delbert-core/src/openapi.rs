@@ -45,7 +45,7 @@ impl Modify for BearerAuth {
         crate::secrets::get_secret, crate::secrets::generate_secret, crate::secrets::rollback_secret, crate::secrets::secret_usage,
         crate::tls_central::import_secret, crate::tls_central::get_secret_acme, crate::tls_central::put_secret_acme, crate::tls_central::renew_secret_acme, crate::tls_central::delete_secret_acme,
         crate::artifacts::put_artifact, crate::artifacts::list_artifacts, crate::artifacts::agent_download,
-        crate::artifacts::put_global_artifact, crate::artifacts::list_global_artifacts,
+        crate::artifacts::put_global_artifact, crate::artifacts::list_global_artifacts, crate::artifacts::delete_artifact, crate::artifacts::delete_global_artifact,
         crate::variables::put_global, crate::variables::delete_global, crate::variables::list_global, crate::variables::put_variable, crate::variables::delete_variable,
         crate::variables::list_variables, crate::variables::resolved, crate::variables::render,
         crate::changes::get_global_settings, crate::changes::put_global_settings, crate::changes::list_global_changes, crate::changes::get_global_change, crate::changes::global_change_content,

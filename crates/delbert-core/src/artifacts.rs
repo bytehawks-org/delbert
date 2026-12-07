@@ -108,7 +108,20 @@ pub(crate) async fn same_as_latest(st: &AppState, tid: Option<sqlx::types::Uuid>
         Some(t) => sqlx::query_as("SELECT version, sha256 FROM artifacts WHERE tenant_id = $1 AND name = $2 ORDER BY version DESC LIMIT 1").bind(t).bind(name).fetch_optional(&st.pool).await?,
         None => sqlx::query_as("SELECT version, sha256 FROM global_artifacts WHERE name = $1 ORDER BY version DESC LIMIT 1").bind(name).fetch_optional(&st.pool).await?,
     };
-    Ok(latest.filter(|(_, s)| s == sha).map(|(v, _)| v))
+    match latest.filter(|(_, s)| s == sha) {
+        Some((v, _)) if !retired(&st.pool, tid, name, v).await? => Ok(Some(v)),
+        _ => Ok(None),
+    }
+}
+
+/// Whether a retirement hides this version (docs/API.md "Artifacts").
+async fn retired<'e>(exec: impl sqlx::PgExecutor<'e>, tid: Option<sqlx::types::Uuid>, name: &str, version: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM artifact_retirements WHERE tenant_id = $1 AND name = $2 AND version >= $3)")
+        .bind(tid.unwrap_or(GLOBAL_TENANT))
+        .bind(name)
+        .bind(version)
+        .fetch_one(exec)
+        .await
 }
 
 /// Record a new version of an artifact whose content is already in the object store, under the
@@ -133,10 +146,11 @@ pub(crate) async fn insert_version(
         Some(t) => sqlx::query_as("SELECT version, sha256 FROM artifacts WHERE tenant_id = $1 AND name = $2 ORDER BY version DESC LIMIT 1").bind(t).bind(name).fetch_optional(&mut **tx).await?,
         None => sqlx::query_as("SELECT version, sha256 FROM global_artifacts WHERE name = $1 ORDER BY version DESC LIMIT 1").bind(name).fetch_optional(&mut **tx).await?,
     };
-    if let Some((version, latest_sha)) = &latest {
-        if latest_sha == sha {
-            return Ok((StatusCode::OK, *version));
-        }
+    if let Some((version, latest_sha)) = &latest
+        && latest_sha == sha
+        && !retired(&mut **tx, tid, name, *version).await?
+    {
+        return Ok((StatusCode::OK, *version));
     }
     let version = latest.map_or(1, |(v, _)| v + 1);
     match tid {
@@ -177,7 +191,9 @@ pub async fn list_artifacts(State(st): State<AppState>, Authn(user): Authn, Path
 /// Latest version of every artifact of a tenant: (name, version, size, hex sha256).
 pub async fn latest(st: &AppState, tenant_id: sqlx::types::Uuid) -> Result<Vec<(String, i64, i64, String)>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT DISTINCT ON (name) name, version, size, encode(sha256, 'hex') FROM artifacts WHERE tenant_id = $1 ORDER BY name, version DESC",
+        "SELECT name, version, size, encode(sha256, 'hex') FROM \
+         (SELECT DISTINCT ON (name) name, version, size, sha256 FROM artifacts WHERE tenant_id = $1 ORDER BY name, version DESC) l \
+         WHERE NOT EXISTS (SELECT 1 FROM artifact_retirements r WHERE r.tenant_id = $1 AND r.name = l.name AND r.version >= l.version) ORDER BY name",
     )
     .bind(tenant_id)
     .fetch_all(&st.pool)
@@ -186,7 +202,14 @@ pub async fn latest(st: &AppState, tenant_id: sqlx::types::Uuid) -> Result<Vec<(
 
 /// Latest version of every global artifact: (name, version, size, hex sha256).
 pub async fn latest_global(st: &AppState) -> Result<Vec<(String, i64, i64, String)>, sqlx::Error> {
-    sqlx::query_as("SELECT DISTINCT ON (name) name, version, size, encode(sha256, 'hex') FROM global_artifacts ORDER BY name, version DESC").fetch_all(&st.pool).await
+    sqlx::query_as(
+        "SELECT name, version, size, encode(sha256, 'hex') FROM \
+         (SELECT DISTINCT ON (name) name, version, size, sha256 FROM global_artifacts ORDER BY name, version DESC) l \
+         WHERE NOT EXISTS (SELECT 1 FROM artifact_retirements r WHERE r.tenant_id = $1 AND r.name = l.name AND r.version >= l.version) ORDER BY name",
+    )
+    .bind(GLOBAL_TENANT)
+    .fetch_all(&st.pool)
+    .await
 }
 
 /// What a tenant's policies can reference: the global artifacts, overridden by the tenant's own.
@@ -226,6 +249,121 @@ pub async fn put_global_artifact(State(st): State<AppState>, Authn(user): Authn,
         crate::api::notify_all(&st).await;
     }
     Ok((status, Json(out(version))).into_response())
+}
+
+// --- retirement (delete) -------------------------------------------------------------------
+
+#[utoipa::path(delete, path = "/v1/tenants/{tenant}/artifacts/{name}", tag = "artifacts", security(("bearer" = [])), operation_id = "delete_artifact",
+    params(("tenant" = String, Path), ("name" = String, Path)),
+    description = "Retire the tenant's artifact: its versions stay in history, the name disappears (an inherited global artifact of the same name shows again). Refused while an active policy or a delivery of the tenant uses it and no global artifact takes its place. Requires `artifacts:write`.",
+    responses((status = 204), (status = 202, description = "The tenant requires approval: a change request was submitted", body = crate::changes::ChangeRequestOut),
+        (status = 404), (status = 409, description = "Still in use, or managed by a content source")))]
+pub async fn delete_artifact(State(st): State<AppState>, Authn(user): Authn, Path((tenant, name)): Path<(String, String)>) -> ApiResult<Response> {
+    let tid = user.tenant(&st.pool, &tenant, "artifacts:write").await?;
+    crate::content::ensure_unowned(&st.pool, tid, "artifact", &name).await?;
+    let mut tx = st.pool.begin().await?;
+    let version = visible(&mut tx, Some(tid), &name).await?;
+    unused(&mut tx, Some(tid), &name).await?;
+    tx.rollback().await?;
+    if crate::changes::tenant_approval(&st, tid).await? {
+        return crate::changes::submit(&st, &user.username, Some(tid), "artifact", "delete", &name, "", "", json!({ "version": version })).await;
+    }
+    let mut tx = st.pool.begin().await?;
+    retire(&mut tx, Some(tid), &name, &user.username).await?;
+    tx.commit().await?;
+    crate::api::notify_tenant(&st, &tenant, tid).await;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[utoipa::path(delete, path = "/v1/globals/artifacts/{name}", tag = "artifacts", security(("bearer" = [])), operation_id = "delete_global_artifact",
+    params(("name" = String, Path)),
+    description = "Retire a global artifact. Refused while an active policy or a delivery of a tenant without its own artifact of that name uses it. Requires `globals:write`.",
+    responses((status = 204), (status = 202, description = "Changes to globals need approval: a change request was submitted", body = crate::changes::ChangeRequestOut),
+        (status = 404), (status = 409, description = "Still in use")))]
+pub async fn delete_global_artifact(State(st): State<AppState>, Authn(user): Authn, Path(name): Path<String>) -> ApiResult<Response> {
+    user.require_global("globals:write")?;
+    let mut tx = st.pool.begin().await?;
+    let version = visible(&mut tx, None, &name).await?;
+    unused(&mut tx, None, &name).await?;
+    tx.rollback().await?;
+    if crate::changes::globals_approval(&st).await? {
+        return crate::changes::submit(&st, &user.username, None, "artifact", "delete", &name, "", "", json!({ "version": version })).await;
+    }
+    let mut tx = st.pool.begin().await?;
+    retire(&mut tx, None, &name, &user.username).await?;
+    tx.commit().await?;
+    crate::api::notify_all(&st).await;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// The latest version of a visible (not retired) artifact, or `404`.
+async fn visible(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, tid: Option<sqlx::types::Uuid>, name: &str) -> ApiResult<i64> {
+    let latest: Option<i64> = match tid {
+        Some(t) => sqlx::query_scalar("SELECT max(version) FROM artifacts WHERE tenant_id = $1 AND name = $2").bind(t).bind(name).fetch_one(&mut **tx).await?,
+        None => sqlx::query_scalar("SELECT max(version) FROM global_artifacts WHERE name = $1").bind(name).fetch_one(&mut **tx).await?,
+    };
+    match latest {
+        Some(v) if !retired(&mut **tx, tid, name, v).await? => Ok(v),
+        _ => Err(ApiError(StatusCode::NOT_FOUND, "artifact not found".into())),
+    }
+}
+
+/// Refuse (`409`) while something would lose the artifact: an active policy whose current version
+/// names `artifact://<name>`, or a delivery that lists it as a file. A tenant artifact that hides a
+/// global one is free to go (the global one takes its place); a global artifact matters only to
+/// the tenants without their own of that name.
+async fn unused(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, tid: Option<sqlx::types::Uuid>, name: &str) -> ApiResult<()> {
+    if tid.is_some() {
+        let global = sqlx::query_scalar::<_, Option<i64>>("SELECT max(version) FROM global_artifacts WHERE name = $1").bind(name).fetch_one(&mut **tx).await?;
+        if let Some(v) = global
+            && !retired(&mut **tx, None, name, v).await?
+        {
+            return Ok(());
+        }
+    }
+    // Names are letters, digits, `-`, `_` and `.` (`check_name`): only the dot needs escaping.
+    let pattern = format!("artifact://{}([^A-Za-z0-9._-]|$)", name.replace('.', "\\."));
+    let users: Vec<String> = sqlx::query_scalar(
+        "WITH scope AS (SELECT id, name FROM tenants t WHERE ($1::uuid IS NULL OR t.id = $1) \
+           AND ($1::uuid IS NOT NULL OR NOT EXISTS (SELECT 1 FROM artifacts a WHERE a.tenant_id = t.id AND a.name = $2 \
+             AND NOT EXISTS (SELECT 1 FROM artifact_retirements r WHERE r.tenant_id = t.id AND r.name = $2 AND r.version >= a.version)))) \
+         SELECT s.name || ': policy ' || p.name FROM policies p JOIN scope s ON s.id = p.tenant_id \
+           JOIN policy_versions v ON v.policy_id = p.id AND v.version = p.active_version WHERE p.active AND v.yaml ~ $3 \
+         UNION ALL SELECT s.name || ': delivery ' || d.name FROM deliveries d JOIN scope s ON s.id = d.tenant_id WHERE $2 = ANY(d.files) \
+         ORDER BY 1 LIMIT 10",
+    )
+    .bind(tid)
+    .bind(name)
+    .bind(&pattern)
+    .fetch_all(&mut **tx)
+    .await?;
+    if users.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError(StatusCode::CONFLICT, format!("artifact '{name}' is still in use ({})", users.join(", "))))
+    }
+}
+
+/// Retire the latest version of an artifact and audit it. Shared by the API and approved change
+/// requests (`changes.rs`), which run the checks again.
+pub(crate) async fn retire(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, tid: Option<sqlx::types::Uuid>, name: &str, actor: &str) -> ApiResult<()> {
+    let lock = match tid {
+        Some(t) => format!("{t}/{name}"),
+        None => format!("global/{name}"),
+    };
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))").bind(lock).execute(&mut **tx).await?;
+    let version = visible(tx, tid, name).await?;
+    unused(tx, tid, name).await?;
+    sqlx::query("INSERT INTO artifact_retirements (tenant_id, name, version, retired_by) VALUES ($1, $2, $3, $4)")
+        .bind(tid.unwrap_or(GLOBAL_TENANT))
+        .bind(name)
+        .bind(version)
+        .bind(actor)
+        .execute(&mut **tx)
+        .await?;
+    let action = if tid.is_some() { "artifact.delete" } else { "artifact.global.delete" };
+    audit::append(tx, &NewEvent { tenant_id: tid, actor, action, target: Some(name), outcome: "ok", details: json!({ "version": version }) }).await?;
+    Ok(())
 }
 
 #[utoipa::path(get, path = "/v1/globals/artifacts", tag = "artifacts", security(("bearer" = [])),

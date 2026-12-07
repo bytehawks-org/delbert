@@ -7,7 +7,8 @@ import { ServiceTokens } from "@/components/service-tokens";
 import { Badge, Cell, Row, Table } from "@/components/ui";
 import { callCore } from "@/lib/mutate";
 
-type Assignment = { role: string; tenant?: string | null };
+type Assignment = { role: string; tenant?: string | null; source?: string | null };
+const fromSso = (a: Assignment) => !!a.source && a.source !== "manual";
 type User = { username: string; active: boolean; assignments: Assignment[]; service: boolean };
 type Role = { name: string; scope: string };
 
@@ -124,6 +125,15 @@ export function UsersPanel({ users, roles, tenants, me, canWrite }: { users: Use
             <Cell>
               {editing === u.username ? (
                 <div className="space-y-2">
+                  {u.assignments.some(fromSso) && (
+                    <p className="text-xs text-muted">
+                      {t("ssoReadOnly")}{" "}
+                      {u.assignments
+                        .filter(fromSso)
+                        .map((a) => `${label(a)} (${a.source})`)
+                        .join(", ")}
+                    </p>
+                  )}
                   <ul className="flex flex-wrap gap-2">
                     {draft.map((a) => (
                       <li key={label(a)} className="flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs">
@@ -163,8 +173,9 @@ export function UsersPanel({ users, roles, tenants, me, canWrite }: { users: Use
               ) : u.assignments.length ? (
                 <ul className="flex flex-wrap gap-2">
                   {u.assignments.map((a) => (
-                    <li key={label(a)} className="rounded-full border border-border px-2 py-0.5 text-xs">
+                    <li key={`${label(a)}/${a.source ?? ""}`} className="rounded-full border border-border px-2 py-0.5 text-xs" title={fromSso(a) ? t("ssoSource", { source: a.source ?? "" }) : undefined}>
                       {label(a)}
+                      {fromSso(a) && <span className="ml-1 text-muted">· {a.source}</span>}
                     </li>
                   ))}
                 </ul>
@@ -179,7 +190,7 @@ export function UsersPanel({ users, roles, tenants, me, canWrite }: { users: Use
                     type="button"
                     className={button}
                     onClick={() => {
-                      setDraft(u.assignments);
+                      setDraft(u.assignments.filter((a) => !fromSso(a)));
                       setEditing(u.username);
                     }}
                   >

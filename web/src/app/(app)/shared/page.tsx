@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { ArtifactUpload } from "@/components/artifact-upload";
 import { ChangeRequests, GlobalApproval } from "@/components/change-requests";
+import { DeleteButton } from "@/components/delete-button";
 import { VariablesPanel } from "@/components/variables-panel";
 import { Card, Cell, Notice, PageHeader, Row, Table } from "@/components/ui";
 import { core } from "@/lib/core";
@@ -33,13 +34,14 @@ export default async function Shared() {
       <Card id="shared-artifacts" title={t("artifacts")}>
         <p className="mb-3 text-xs text-muted">{t("artifactsNote")}</p>
         {canWrite && <ArtifactUpload />}
-        <Table caption={t("artifacts")} head={[tTenants("name"), tTenants("version"), tTenants("size"), "SHA-256"]} empty={t("noArtifacts")}>
+        <Table caption={t("artifacts")} head={[tTenants("name"), tTenants("version"), tTenants("size"), "SHA-256", ""]} empty={t("noArtifacts")}>
           {artifacts.map((x) => (
             <Row key={x.name}>
               <Cell>{x.name}</Cell>
               <Cell>{x.version}</Cell>
               <Cell>{x.size}</Cell>
               <Cell mono>{x.sha256.slice(0, 12)}…</Cell>
+              <Cell>{canWrite && <DeleteButton path={`/v1/globals/artifacts/${encodeURIComponent(x.name)}`} name={x.name} />}</Cell>
             </Row>
           ))}
         </Table>

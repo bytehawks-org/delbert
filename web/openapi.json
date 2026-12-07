@@ -89,7 +89,7 @@
           "deliveries"
         ],
         "summary": "Bundle fetch: `Authorization: Delbert-Agent <base64 of the proof JSON>`, proof kind\n`delivery` over the delivery name.",
-        "operationId": "fetch",
+        "operationId": "fetch_delivery",
         "parameters": [
           {
             "name": "tenant",
@@ -1453,6 +1453,49 @@
           },
           "422": {
             "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "artifacts"
+        ],
+        "description": "Retire a global artifact. Refused while an active policy or a delivery of a tenant without its own artifact of that name uses it. Requires `globals:write`.",
+        "operationId": "delete_global_artifact",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Changes to globals need approval: a change request was submitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestOut"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "Still in use"
           }
         },
         "security": [
@@ -3976,6 +4019,57 @@
             "bearer": []
           }
         ]
+      },
+      "delete": {
+        "tags": [
+          "artifacts"
+        ],
+        "description": "Retire the tenant's artifact: its versions stay in history, the name disappears (an inherited global artifact of the same name shows again). Refused while an active policy or a delivery of the tenant uses it and no global artifact takes its place. Requires `artifacts:write`.",
+        "operationId": "delete_artifact",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The tenant requires approval: a change request was submitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestOut"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "Still in use, or managed by a content source"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/v1/tenants/{tenant}/assignments": {
@@ -4577,7 +4671,7 @@
         "tags": [
           "deliveries"
         ],
-        "operationId": "list",
+        "operationId": "list_deliveries",
         "parameters": [
           {
             "name": "tenant",
@@ -4618,7 +4712,7 @@
         "tags": [
           "deliveries"
         ],
-        "operationId": "get",
+        "operationId": "get_delivery",
         "parameters": [
           {
             "name": "tenant",
@@ -4662,7 +4756,7 @@
         "tags": [
           "deliveries"
         ],
-        "operationId": "put",
+        "operationId": "put_delivery",
         "parameters": [
           {
             "name": "tenant",
@@ -4715,7 +4809,7 @@
         "tags": [
           "deliveries"
         ],
-        "operationId": "delete",
+        "operationId": "delete_delivery",
         "parameters": [
           {
             "name": "tenant",
@@ -7055,6 +7149,13 @@
         "properties": {
           "role": {
             "type": "string"
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it comes from: `manual`, or `sso:<provider>` (rewritten by each login through that\nprovider, from its group mappings). Read-only: an SSO assignment sent back in a write is\nskipped, and a write never removes one."
           },
           "tenant": {
             "type": [
@@ -9895,11 +9996,16 @@
         "type": "object",
         "required": [
           "username",
-          "role"
+          "role",
+          "source"
         ],
         "properties": {
           "role": {
             "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "`manual` or `sso:<provider>` (see [`Assignment`])."
           },
           "username": {
             "type": "string"

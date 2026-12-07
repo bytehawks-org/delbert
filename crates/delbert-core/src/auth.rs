@@ -627,6 +627,11 @@ pub async fn logout(State(st): State<AppState>, AuthnEnrolling(user): AuthnEnrol
 pub struct Assignment {
     pub role: String,
     pub tenant: Option<String>,
+    /// Where it comes from: `manual`, or `sso:<provider>` (rewritten by each login through that
+    /// provider, from its group mappings). Read-only: an SSO assignment sent back in a write is
+    /// skipped, and a write never removes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -642,13 +647,13 @@ pub struct Me {
 }
 
 async fn assignments_of(pool: &PgPool, user_id: Uuid) -> ApiResult<Vec<Assignment>> {
-    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT r.name, t.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id LEFT JOIN tenants t ON t.id = ur.tenant_id WHERE ur.user_id = $1 ORDER BY t.name NULLS FIRST, r.name",
+    let rows: Vec<(String, Option<String>, String)> = sqlx::query_as(
+        "SELECT r.name, t.name, ur.source FROM user_roles ur JOIN roles r ON r.id = ur.role_id LEFT JOIN tenants t ON t.id = ur.tenant_id WHERE ur.user_id = $1 ORDER BY t.name NULLS FIRST, r.name",
     )
     .bind(user_id)
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(|(role, tenant)| Assignment { role, tenant }).collect())
+    Ok(rows.into_iter().map(|(role, tenant, source)| Assignment { role, tenant, source: Some(source) }).collect())
 }
 
 #[utoipa::path(get, path = "/v1/me", tag = "auth", security(("bearer" = [])), responses((status = 200, body = Me)))]
@@ -722,7 +727,7 @@ async fn assign(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user_id: Uuid, a
 
 async fn set_assignments(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user_id: Uuid, assignments: &[Assignment]) -> ApiResult<()> {
     sqlx::query("DELETE FROM user_roles WHERE user_id = $1 AND source = 'manual'").bind(user_id).execute(&mut **tx).await?;
-    for a in assignments {
+    for a in assignments.iter().filter(|a| a.source.as_deref().is_none_or(|s| s == "manual")) {
         assign(tx, user_id, a).await?;
     }
     Ok(())
@@ -948,6 +953,8 @@ pub async fn delete_role(State(st): State<AppState>, Authn(user): Authn, Path(na
 pub struct TenantAssignment {
     pub username: String,
     pub role: String,
+    /// `manual` or `sso:<provider>` (see [`Assignment`]).
+    pub source: String,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -960,13 +967,13 @@ pub struct TenantRoles {
     responses((status = 200, body = Vec<TenantAssignment>), (status = 404)))]
 pub async fn list_tenant_assignments(State(st): State<AppState>, Authn(user): Authn, Path(tenant): Path<String>) -> ApiResult<Json<Vec<TenantAssignment>>> {
     let tid = user.tenant(&st.pool, &tenant, "roles:assign").await?;
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT u.username, r.name FROM user_roles ur JOIN users u ON u.id = ur.user_id JOIN roles r ON r.id = ur.role_id WHERE ur.tenant_id = $1 ORDER BY u.username, r.name",
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT u.username, r.name, ur.source FROM user_roles ur JOIN users u ON u.id = ur.user_id JOIN roles r ON r.id = ur.role_id WHERE ur.tenant_id = $1 ORDER BY u.username, r.name",
     )
     .bind(tid)
     .fetch_all(&st.pool)
     .await?;
-    Ok(Json(rows.into_iter().map(|(username, role)| TenantAssignment { username, role }).collect()))
+    Ok(Json(rows.into_iter().map(|(username, role, source)| TenantAssignment { username, role, source }).collect()))
 }
 
 /// A delegated administrator may only hand out what they hold themselves in that tenant.
@@ -995,7 +1002,7 @@ pub async fn set_tenant_assignments(
     }
     sqlx::query("DELETE FROM user_roles WHERE user_id = $1 AND tenant_id = $2 AND source = 'manual'").bind(uid).bind(tid).execute(&mut *tx).await?;
     for role in &body.roles {
-        assign(&mut tx, uid, &Assignment { role: role.clone(), tenant: Some(tenant.clone()) }).await?;
+        assign(&mut tx, uid, &Assignment { role: role.clone(), tenant: Some(tenant.clone()), source: None }).await?;
     }
     audit::append(&mut tx, &NewEvent { tenant_id: Some(tid), actor: &user.username, action: "assignment.set", target: Some(&username), outcome: "ok", details: json!({ "roles": body.roles }) }).await?;
     tx.commit().await?;

@@ -55,6 +55,15 @@ async fn without_approval_versions_go_live_and_can_roll_back(pool: PgPool) {
     let (_, detail) = admin.call("GET", "/v1/tenants/acme/policies/p/versions/1", None).await;
     assert_eq!(detail["events"].as_array().unwrap().last().unwrap()["event"], "rolled_back");
     assert_eq!(detail["approval_required"], false);
+
+    // Deleting deactivates: no version is live, and activating one (even the last live one) brings it back.
+    assert_eq!(admin.call("DELETE", "/v1/tenants/acme/policies/p", None).await.0, S::NO_CONTENT);
+    assert_eq!(effective_path(&admin).await, None);
+    let (_, versions) = admin.call("GET", "/v1/tenants/acme/policies/p/versions", None).await;
+    assert!(versions.as_array().unwrap().iter().all(|v| v["active"] == false), "{versions}");
+    assert_eq!(admin.call("POST", &url(1, "rollback"), Some(json!({ "comment": "x" }))).await.0, S::CONFLICT);
+    assert_eq!(admin.call("POST", &url(1, "activate"), None).await.0, S::NO_CONTENT);
+    assert_eq!(effective_path(&admin).await.as_deref(), Some("/etc/one"));
 }
 
 #[sqlx::test]

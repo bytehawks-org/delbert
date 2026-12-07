@@ -2,9 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { diffLines } from "@/lib/diff";
 import { callCore } from "@/lib/mutate";
+import { SNIPPETS } from "@/lib/snippets";
 
 type Check = { state: "idle" | "checking" } | { state: "ok"; name: string; next: number; approval: boolean; warnings: string[] } | { state: "bad"; error: string };
 
@@ -16,6 +17,18 @@ export function PolicyEditor({ tenant, initial, base, baseLabel }: { tenant: str
   const [check, setCheck] = useState<Check>({ state: "idle" });
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+
+  /** Insert an example resource at the start of the line after the cursor (or at the end). */
+  function insert(verb: string) {
+    const snippet = SNIPPETS[verb];
+    if (!snippet) return;
+    const at = area.current?.selectionStart ?? yaml.length;
+    const lineEnd = yaml.indexOf("\n", at);
+    const pos = lineEnd < 0 ? yaml.length : lineEnd + 1;
+    const before = yaml.slice(0, pos);
+    setYaml(`${before}${before.endsWith("\n") || !before ? "" : "\n"}${snippet}${yaml.slice(pos)}`);
+  }
 
   useEffect(() => {
     if (!yaml.trim()) return setCheck({ state: "bad", error: t("empty") });
@@ -43,9 +56,29 @@ export function PolicyEditor({ tenant, initial, base, baseLabel }: { tenant: str
 
   return (
     <div className="space-y-4">
+      <label className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-muted">{t("insert")}</span>
+        <select
+          value=""
+          onChange={(e) => {
+            insert(e.target.value);
+            e.target.value = "";
+          }}
+          className="rounded-md border border-border bg-surface px-2 py-1.5"
+        >
+          <option value="">{t("insertPick")}</option>
+          {Object.keys(SNIPPETS).map((k) => (
+            <option key={k} value={k}>
+              {k}
+            </option>
+          ))}
+        </select>
+        <span className="text-xs text-muted">{t("insertNote")}</span>
+      </label>
       <label className="block">
         <span className="mb-1 block text-sm text-muted">{t("source")}</span>
         <textarea
+          ref={area}
           value={yaml}
           onChange={(e) => setYaml(e.target.value)}
           spellCheck={false}

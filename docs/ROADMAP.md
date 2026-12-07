@@ -85,7 +85,8 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Container config delivery design: per-namespace/environment, no per-pod identity ([ABSTRACT.md](ABSTRACT.md) §5) | complete | 2026-11-01 |
 | Operator: `DelbertBinding` CRD, ConfigMap/Secret rendering with content hash (pure logic, tests) | complete | 2026-11-01 |
 | Core deliveries: migration `0021`, CRUD (`/v1/tenants/{t}/deliveries`), bundle endpoint for the Operator (variables, files, sensitive values sealed to it), integration test | complete | 2026-11-01 |
-| Deliveries in the web console (CRUD, bundle preview with masked values) and a dedicated `deliveries:*` permission (today `policies:*`) | to-do | 2026-11-01 |
+| Deliveries in the web console (CRUD) | complete | 2026-12-07 |
+| Deliveries: bundle preview with masked values, a dedicated `deliveries:*` permission (today `policies:*`) | to-do | 2026-11-01 |
 | Deliveries: audit event when the Operator reports an applied version | complete | 2026-11-01 |
 | Deliveries: bundle version is informational (removals not reflected) | to-do | 2026-11-01 |
 | Operator: minimum Kubernetes 1.31 (k8s-openapi 0.28 offers `v1_32` as earliest; verified working on K3s 1.31.14) | complete | 2026-11-01 |
@@ -99,7 +100,7 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Containers (Podman/Docker): `container` verb with `env_from` / `secret_from`, recreation on change, secrets as files; real Podman test | complete | 2026-11-01 |
 | Containers: run against Docker; `container_volume` / `container_network`; registry credentials; healthchecks; Windows | to-do | 2026-11-01 |
 | Facts: read-only collectors, shared subset reported to the Core every 15 min or on change, local facts and `facts.d` on the host; not a CMDB (decision 2026-11-01) | complete | 2026-11-01 |
-| Facts: console page/filter on the reported facts (the API returns them; `web/` schema not regenerated); Windows collectors; more collectors (init system, package manager, container engine) | to-do | 2026-11-01 |
+| Facts: shown on the agent page (2026-12-07); still open: a filter across agents; Windows collectors; more collectors (init system, package manager, container engine) | to-do | 2026-11-01 |
 | Per-resource `when` evaluated on the agent over facts and variables (`target.when` for a whole policy stays refused: groups cover it) | complete | 2026-11-01 |
 | Preview of which resources apply to a host (the editor cannot know local facts; offer fake facts for a dry run) | to-do | 2026-11-01 |
 | Orphaned files removed when a version drops them, `keep_if_absent_in_policy`, after a clean cycle ([REMEDIATION.md](REMEDIATION.md)) | complete | 2026-11-01 |
@@ -107,7 +108,8 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Remediation: `verify` / `on_failure` / `stop` / `start` per service, atomic whole-policy rollback to the last known good, quarantine, inconsistent state in the Core, forced release (`agents:remediate`), audit events ([REMEDIATION.md](REMEDIATION.md)) | complete | 2026-11-01 |
 | Remediation: run on a real systemd host (done 2026-11-15; it found that no rollback could ever start, fixed) | complete | 2026-11-15 |
 | Agent on an RPM host (AlmaLinux 10): install, `package`, `service`, drift, upgrade, rollback, forced release, removal | complete | 2026-12-07 |
-| Remediation: Windows services and Podman containers; HTTP probe; console page to see and force an inconsistent agent; `kill: after_timeout` on a real host | to-do | 2026-11-15 |
+| Remediation: console card to see and force an inconsistent agent | complete | 2026-12-07 |
+| Remediation: Windows services and Podman containers; HTTP probe; `kill: after_timeout` on a real host | to-do | 2026-11-15 |
 | Repository layout: policies/files/templates/variables per tenant, group and host; folder-implied target; `target.agents`; variables from a repository; template repository ([REPOSITORY.md](REPOSITORY.md)) | complete | 2026-11-01 |
 | Online editor: Monaco in the console, validation as you type, commit to a new branch, `writable` sources, `content:edit` | complete | 2026-11-01 |
 | Repository: files and templates per group and host (layering by name, host > group > tenant > shared, with a preview) | to-do | 2026-11-01 |
@@ -125,7 +127,9 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | `command`: supplementary groups of the user, policy-side hash of the executable | to-do | 2026-11-15 |
 | Agent: `authorized_key`, user passwords from secrets, authoritative group membership, per-user crontab spool, streaming download above 256 MiB, Windows counterparts (local users, Scheduled Tasks, commands) | to-do | 2026-11-10 |
 | MVP exit criteria ([PLAN.md](PLAN.md) phase 0): CI green, backup/restore drill, agent on real systemd, chart on K3s: done 2026-11-15; open: signed packages and the first tag `v0.1.0` | partial | 2026-11-15 |
-| New verbs in the console: form/snippets and schema completion in the policy editor (the YAML editor and the validation already accept them) | to-do | 2026-11-10 |
+| New verbs in the console: snippets in the policy editor, checked by a test against the validator | complete | 2026-12-07 |
+| Policy editor: per-verb forms and schema completion | to-do | 2026-11-10 |
+| Artifacts: delete (retirement tombstone, refused while in use, change request with approval); policy deactivation in the console and fix of reactivating the last live version | complete | 2026-12-07 |
 | Orphans for the new verbs: a cron job, a download and a sysctl boot file are removed when they leave the policy | complete | 2026-11-15 |
 | Orphans: a block or a mount that leaves the policy is removed (`keep_if_absent_in_policy` keeps it; a busy mount is retried) | complete | 2026-12-07 |
 | Agent: only signed policies on the real system: `apply` of an unsigned file needs a sandbox root or the local opt-in `DELBERT_ALLOW_LOCAL_POLICY` | complete | 2026-11-15 |

@@ -6,7 +6,9 @@
   },
   "common": {
     "loading": "Loading…",
-    "skipToContent": "Skip to content"
+    "skipToContent": "Skip to content",
+    "delete": "Delete",
+    "confirmDelete": "Delete {name}?"
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -26,7 +28,8 @@
       "content": "Content",
       "administration": "Administration"
     },
-    "certificates": "Certificates"
+    "certificates": "Certificates",
+    "keys": "Keys and PKI"
   },
   "header": {
     "signedInAs": "Signed in as {name}",
@@ -147,7 +150,8 @@
     "own": "own",
     "variables": "Variables",
     "changes": "Change requests",
-    "acmeIssuers": "ACME issuers"
+    "acmeIssuers": "ACME issuers",
+    "deliveries": "Deliveries"
   },
   "agents": {
     "title": "Agents",
@@ -183,7 +187,9 @@
     "live": "live",
     "history": "History of version {version}",
     "editFrom": "Edit as new version (from v{version})",
-    "actions": "Actions on version {version}"
+    "actions": "Actions on version {version}",
+    "deactivate": "Deactivate",
+    "deactivated": "Deactivated: no version is live. Activate a version to bring it back."
   },
   "proxies": {
     "title": "Proxies",
@@ -264,7 +270,10 @@
     "saving": "Saving…",
     "changes": "Changes against {base}",
     "noChanges": "No changes.",
-    "warnings": "Worth a look before saving (the policy is valid; a variable may also be defined later):"
+    "warnings": "Worth a look before saving (the policy is valid; a variable may also be defined later):",
+    "insert": "Insert a resource",
+    "insertPick": "verb…",
+    "insertNote": "An example after the cursor's line, inside spec.resources; change the placeholders."
   },
   "versionActions": {
     "comment": "Comment (required to reject)",
@@ -290,6 +299,40 @@
     "used": "used up",
     "valid": "valid",
     "revoke": "Revoke"
+  },
+  "pki": {
+    "title": "Keys and PKI",
+    "subtitle": "Policy-signing keys, the internal CA, the secrets key and the signed audit anchors. Keys are rotated in the configuration (docs/ROTATION.md); this page shows the roll-out.",
+    "denied": "You may not see the platform's keys.",
+    "signing": "Policy-signing keys",
+    "active": "Active",
+    "reporting": "{n} of {total} agents reporting",
+    "kid": "Key id",
+    "knownBy": "Known by",
+    "missing": "Not yet (up to 50)",
+    "retiring": "retiring",
+    "none": "Nothing.",
+    "ca": "Internal CA",
+    "renewBefore": "agent certificates issued before {date} are renewed",
+    "fingerprint": "Fingerprint (SHA-256)",
+    "trustedBy": "Trusted by",
+    "issued": "Agent certificates",
+    "secretsKey": "Secrets key",
+    "recipient": "Seals to",
+    "oldKeys": "{n} old key(s) readable",
+    "kind": "Sealed values",
+    "total": "Total",
+    "onOldKey": "On an old key",
+    "reseal": "Re-seal everything",
+    "confirmReseal": "Re-encrypt every sealed value with the current key?",
+    "done": "Done.",
+    "anchors": "Audit anchors",
+    "anchorsNote": "Signed checkpoints of the hash chain: an export can be checked against them offline (delbert-sign verify-anchors).",
+    "when": "When",
+    "seq": "Up to event",
+    "events": "Events",
+    "hash": "Head hash",
+    "anchorNow": "Sign an anchor now"
   },
   "secrets": {
     "title": "Secrets",
@@ -404,7 +447,9 @@
     "issueToken": "Issue token",
     "tokenOnce": "Copy it now, it is shown once:",
     "noTokens": "No tokens.",
-    "revokeToken": "Revoke"
+    "revokeToken": "Revoke",
+    "ssoReadOnly": "From single sign-on (rewritten at each login, not editable here):",
+    "ssoSource": "Granted by the group mappings of {source} at the last login"
   },
   "roles": {
     "title": "Roles",
@@ -749,5 +794,43 @@
       "rfc2136": "RFC 2136 (TSIG)",
       "acme_dns": "acme-dns"
     }
+  },
+  "agentPage": {
+    "remediation": "Inconsistent with its policy",
+    "remediationNote": "A failed update was rolled back and its version is quarantined: the agent stays on the version that runs. Fix the cause on the host, then release the failed version again.",
+    "remState": "State",
+    "failedVersion": "Failed version",
+    "runningVersion": "Running version",
+    "reason": "Reason",
+    "forcePending": "A release of the failed version is pending: the agent applies it at its next cycle.",
+    "forceNote": "What was corrected on the host",
+    "force": "Release version {version}",
+    "withdrawForce": "Withdraw the release",
+    "facts": "Host facts",
+    "noFacts": "The agent has not reported facts yet.",
+    "factsNote": "Reported by the agent about itself ({date}); informational, never used for decisions.",
+    "events": "Recent events",
+    "noEvents": "No events from this agent.",
+    "when": "When",
+    "action": "Action",
+    "target": "Target",
+    "outcome": "Outcome",
+    "allEvents": "All events of this agent in the audit trail"
+  },
+  "deliveries": {
+    "title": "Deliveries",
+    "note": "The configuration bundle an enrolled identity (the Kubernetes Operator) fetches for one environment: the variables of the group with the delivery's name, the listed secrets sealed to it, and artifacts as files.",
+    "name": "Environment",
+    "agent": "Fetched by",
+    "secrets": "Secrets",
+    "files": "Files (artifacts)",
+    "updated": "Updated",
+    "none": "No deliveries.",
+    "edit": "Edit",
+    "delete": "Delete",
+    "confirmDelete": "Delete the delivery {name}?",
+    "save": "Save",
+    "add": "Add delivery",
+    "cancel": "Cancel"
   }
 }

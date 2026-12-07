@@ -48,7 +48,7 @@ export interface paths {
          * Bundle fetch: `Authorization: Delbert-Agent <base64 of the proof JSON>`, proof kind
          *     `delivery` over the delivery name.
          */
-        get: operations["fetch"];
+        get: operations["fetch_delivery"];
         put?: never;
         post?: never;
         delete?: never;
@@ -489,7 +489,8 @@ export interface paths {
         get?: never;
         put: operations["put_global_artifact"];
         post?: never;
-        delete?: never;
+        /** @description Retire a global artifact. Refused while an active policy or a delivery of a tenant without its own artifact of that name uses it. Requires `globals:write`. */
+        delete: operations["delete_global_artifact"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1283,7 +1284,8 @@ export interface paths {
         get?: never;
         put: operations["put_artifact"];
         post?: never;
-        delete?: never;
+        /** @description Retire the tenant's artifact: its versions stay in history, the name disappears (an inherited global artifact of the same name shows again). Refused while an active policy or a delivery of the tenant uses it and no global artifact takes its place. Requires `artifacts:write`. */
+        delete: operations["delete_artifact"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1460,7 +1462,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list"];
+        get: operations["list_deliveries"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1476,10 +1478,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get"];
-        put: operations["put"];
+        get: operations["get_delivery"];
+        put: operations["put_delivery"];
         post?: never;
-        delete: operations["delete"];
+        delete: operations["delete_delivery"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2080,6 +2082,12 @@ export interface components {
         /** @description A role held by a user, globally (`tenant` absent) or for one tenant. */
         Assignment: {
             role: string;
+            /**
+             * @description Where it comes from: `manual`, or `sso:<provider>` (rewritten by each login through that
+             *     provider, from its group mappings). Read-only: an SSO assignment sent back in a write is
+             *     skipped, and a write never removes one.
+             */
+            source?: string | null;
             tenant?: string | null;
         };
         AttentionAgent: {
@@ -3020,6 +3028,8 @@ export interface components {
         };
         TenantAssignment: {
             role: string;
+            /** @description `manual` or `sso:<provider>` (see [`Assignment`]). */
+            source: string;
             username: string;
         };
         TenantOut: {
@@ -3220,7 +3230,7 @@ export interface operations {
             };
         };
     };
-    fetch: {
+    fetch_delivery: {
         parameters: {
             query?: never;
             header?: never;
@@ -4222,6 +4232,47 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_global_artifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Changes to globals need approval: a change request was submitted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeRequestOut"];
+                };
+            };
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Still in use */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6170,6 +6221,48 @@ export interface operations {
             };
         };
     };
+    delete_artifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenant requires approval: a change request was submitted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeRequestOut"];
+                };
+            };
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Still in use, or managed by a content source */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_tenant_assignments: {
         parameters: {
             query?: never;
@@ -6535,7 +6628,7 @@ export interface operations {
             };
         };
     };
-    list: {
+    list_deliveries: {
         parameters: {
             query?: never;
             header?: never;
@@ -6562,7 +6655,7 @@ export interface operations {
             };
         };
     };
-    get: {
+    get_delivery: {
         parameters: {
             query?: never;
             header?: never;
@@ -6590,7 +6683,7 @@ export interface operations {
             };
         };
     };
-    put: {
+    put_delivery: {
         parameters: {
             query?: never;
             header?: never;
@@ -6635,7 +6728,7 @@ export interface operations {
             };
         };
     };
-    delete: {
+    delete_delivery: {
         parameters: {
             query?: never;
             header?: never;

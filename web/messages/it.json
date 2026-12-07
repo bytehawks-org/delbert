@@ -6,7 +6,9 @@
   },
   "common": {
     "loading": "Caricamento…",
-    "skipToContent": "Vai al contenuto"
+    "skipToContent": "Vai al contenuto",
+    "delete": "Elimina",
+    "confirmDelete": "Eliminare {name}?"
   },
   "nav": {
     "dashboard": "Cruscotto",
@@ -26,7 +28,8 @@
       "content": "Contenuti",
       "administration": "Amministrazione"
     },
-    "certificates": "Certificati"
+    "certificates": "Certificati",
+    "keys": "Chiavi e PKI"
   },
   "header": {
     "signedInAs": "Accesso come {name}",
@@ -147,7 +150,8 @@
     "own": "proprio",
     "variables": "Variabili",
     "changes": "Richieste di modifica",
-    "acmeIssuers": "Issuer ACME"
+    "acmeIssuers": "Issuer ACME",
+    "deliveries": "Consegne"
   },
   "agents": {
     "title": "Agent",
@@ -183,7 +187,9 @@
     "live": "attiva",
     "history": "Storico della versione {version}",
     "editFrom": "Modifica come nuova versione (da v{version})",
-    "actions": "Azioni sulla versione {version}"
+    "actions": "Azioni sulla versione {version}",
+    "deactivate": "Disattiva",
+    "deactivated": "Disattivata: nessuna versione è attiva. Attiva una versione per ripristinarla."
   },
   "proxies": {
     "title": "Proxy",
@@ -264,7 +270,10 @@
     "saving": "Salvataggio…",
     "changes": "Modifiche rispetto a {base}",
     "noChanges": "Nessuna modifica.",
-    "warnings": "Da controllare prima di salvare (la policy è valida; una variabile può essere definita anche dopo):"
+    "warnings": "Da controllare prima di salvare (la policy è valida; una variabile può essere definita anche dopo):",
+    "insert": "Inserisci una risorsa",
+    "insertPick": "verbo…",
+    "insertNote": "Un esempio dopo la riga del cursore, dentro spec.resources; cambia i segnaposto."
   },
   "versionActions": {
     "comment": "Commento (obbligatorio per rifiutare)",
@@ -290,6 +299,40 @@
     "used": "esaurita",
     "valid": "valida",
     "revoke": "Revoca"
+  },
+  "pki": {
+    "title": "Chiavi e PKI",
+    "subtitle": "Chiavi di firma delle policy, CA interna, chiave dei secret e ancore firmate dell'audit. Le chiavi si ruotano nella configurazione (docs/ROTATION.md); questa pagina mostra la distribuzione.",
+    "denied": "Non puoi vedere le chiavi della piattaforma.",
+    "signing": "Chiavi di firma delle policy",
+    "active": "Attiva",
+    "reporting": "{n} agent su {total} con report",
+    "kid": "Id chiave",
+    "knownBy": "Nota a",
+    "missing": "Non ancora (fino a 50)",
+    "retiring": "in ritiro",
+    "none": "Niente.",
+    "ca": "CA interna",
+    "renewBefore": "i certificati agent emessi prima del {date} vengono rinnovati",
+    "fingerprint": "Impronta (SHA-256)",
+    "trustedBy": "Fidata da",
+    "issued": "Certificati agent",
+    "secretsKey": "Chiave dei secret",
+    "recipient": "Cifra per",
+    "oldKeys": "{n} chiave/i precedente/i leggibili",
+    "kind": "Valori cifrati",
+    "total": "Totale",
+    "onOldKey": "Su una chiave precedente",
+    "reseal": "Ricifra tutto",
+    "confirmReseal": "Ricifrare ogni valore con la chiave corrente?",
+    "done": "Fatto.",
+    "anchors": "Ancore dell'audit",
+    "anchorsNote": "Checkpoint firmati della hash chain: un export si verifica offline rispetto a essi (delbert-sign verify-anchors).",
+    "when": "Quando",
+    "seq": "Fino all'evento",
+    "events": "Eventi",
+    "hash": "Hash di testa",
+    "anchorNow": "Firma un'ancora ora"
   },
   "secrets": {
     "title": "Segreti",
@@ -404,7 +447,9 @@
     "issueToken": "Emetti token",
     "tokenOnce": "Copialo ora, viene mostrato una sola volta:",
     "noTokens": "Nessun token.",
-    "revokeToken": "Revoca"
+    "revokeToken": "Revoca",
+    "ssoReadOnly": "Da single sign-on (riscritte a ogni login, non modificabili qui):",
+    "ssoSource": "Assegnato dalle mappature di gruppo di {source} all'ultimo login"
   },
   "roles": {
     "title": "Ruoli",
@@ -749,5 +794,43 @@
       "rfc2136": "RFC 2136 (TSIG)",
       "acme_dns": "acme-dns"
     }
+  },
+  "agentPage": {
+    "remediation": "Incoerente con la sua policy",
+    "remediationNote": "Un aggiornamento fallito è stato annullato e la sua versione è in quarantena: l'agent resta sulla versione in esecuzione. Correggi la causa sull'host, poi rilascia di nuovo la versione fallita.",
+    "remState": "Stato",
+    "failedVersion": "Versione fallita",
+    "runningVersion": "Versione in esecuzione",
+    "reason": "Motivo",
+    "forcePending": "È in attesa un rilascio della versione fallita: l'agent lo applica al prossimo ciclo.",
+    "forceNote": "Cosa è stato corretto sull'host",
+    "force": "Rilascia la versione {version}",
+    "withdrawForce": "Ritira il rilascio",
+    "facts": "Fatti dell'host",
+    "noFacts": "L'agent non ha ancora inviato fatti.",
+    "factsNote": "Inviati dall'agent su sé stesso ({date}); solo informativi, mai usati per decisioni.",
+    "events": "Eventi recenti",
+    "noEvents": "Nessun evento da questo agent.",
+    "when": "Quando",
+    "action": "Azione",
+    "target": "Oggetto",
+    "outcome": "Esito",
+    "allEvents": "Tutti gli eventi di questo agent nell'audit trail"
+  },
+  "deliveries": {
+    "title": "Consegne",
+    "note": "Il bundle di configurazione che un'identità registrata (l'Operator Kubernetes) scarica per un ambiente: le variabili del gruppo con il nome della consegna, i secret elencati cifrati per lei e gli artifact come file.",
+    "name": "Ambiente",
+    "agent": "Scaricata da",
+    "secrets": "Secret",
+    "files": "File (artifact)",
+    "updated": "Aggiornata",
+    "none": "Nessuna consegna.",
+    "edit": "Modifica",
+    "delete": "Elimina",
+    "confirmDelete": "Eliminare la consegna {name}?",
+    "save": "Salva",
+    "add": "Aggiungi consegna",
+    "cancel": "Annulla"
   }
 }

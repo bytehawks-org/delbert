@@ -308,7 +308,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tenants/{tenant}/artifacts", get(crate::artifacts::list_artifacts))
         .route(
             "/v1/tenants/{tenant}/artifacts/{name}",
-            put(crate::artifacts::put_artifact).layer(axum::extract::DefaultBodyLimit::max(crate::artifacts::MAX_ARTIFACT_BYTES + 1024)),
+            put(crate::artifacts::put_artifact).delete(crate::artifacts::delete_artifact).layer(axum::extract::DefaultBodyLimit::max(crate::artifacts::MAX_ARTIFACT_BYTES + 1024)),
         )
         .route("/v1/agent/{tenant}/{agent}/artifacts/{name}", get(crate::artifacts::agent_download))
         .route("/v1/globals/artifacts", get(crate::artifacts::list_global_artifacts))
@@ -335,7 +335,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tenants/{tenant}/agents/{agent}/render", get(crate::variables::render))
         .route(
             "/v1/globals/artifacts/{name}",
-            put(crate::artifacts::put_global_artifact).layer(axum::extract::DefaultBodyLimit::max(crate::artifacts::MAX_ARTIFACT_BYTES + 1024)),
+            put(crate::artifacts::put_global_artifact).delete(crate::artifacts::delete_global_artifact).layer(axum::extract::DefaultBodyLimit::max(crate::artifacts::MAX_ARTIFACT_BYTES + 1024)),
         )
         .route("/v1/tenants/{tenant}/enrollment-keys", get(crate::enroll::list_keys).post(crate::enroll::create_key))
         .route("/v1/tenants/{tenant}/enrollment-keys/{id}", axum::routing::delete(crate::enroll::revoke_key))

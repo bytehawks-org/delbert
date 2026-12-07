@@ -154,3 +154,56 @@ async fn variables_resolve_by_layer_constants_hold_and_the_preview_renders(pool:
     assert!(!trail.to_string().contains("canary") && trail.to_string().contains("value_sha256"));
     assert_eq!(admin.call("GET", "/v1/audit/verify", None).await.1["first_bad"], Value::Null);
 }
+
+#[sqlx::test]
+async fn artifacts_retire_only_when_unused_and_through_approval(pool: PgPool) {
+    let admin = admin_client(state(pool, vec![Strategy::Error], None)).await;
+    admin.call("POST", "/v1/tenants", Some(json!({ "name": "acme" }))).await;
+    enroll_agent(&admin, "acme", "agent-1").await;
+    let names = |list: &Value| list.as_array().unwrap().iter().map(|a| format!("{}:{}", a["name"].as_str().unwrap(), a["origin"].as_str().unwrap())).collect::<Vec<_>>();
+
+    // A policy uses app.j2; the tenant copy hides a global one, so it may go: the global one takes its place.
+    put_artifact(&admin, "/v1/globals/artifacts/app.j2", b"global\n").await;
+    put_artifact(&admin, "/v1/tenants/acme/artifacts/app.j2", b"tenant\n").await;
+    admin.call("POST", "/v1/tenants/acme/policies", Some(policy("p", "", TEMPLATE))).await;
+    assert_eq!(admin.call("DELETE", "/v1/tenants/acme/artifacts/app.j2", None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(admin.call("DELETE", "/v1/tenants/acme/artifacts/app.j2", None).await.0, StatusCode::NOT_FOUND);
+    let (_, list) = admin.call("GET", "/v1/tenants/acme/artifacts", None).await;
+    assert_eq!(names(&list), ["app.j2:global"]);
+    let (_, issued) = admin.call("GET", "/v1/tenants/acme/agents/agent-1/effective", None).await;
+    assert_eq!(issued["conflicts"], json!([]));
+
+    // The global one is the last copy: the policy still needs it. A name that only starts the same does not count.
+    let (s, body) = admin.call("DELETE", "/v1/globals/artifacts/app.j2", None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert!(body.to_string().contains("acme: policy p"), "{body}");
+    put_artifact(&admin, "/v1/globals/artifacts/app.j", b"other\n").await;
+    assert_eq!(admin.call("DELETE", "/v1/globals/artifacts/app.j", None).await.0, StatusCode::NO_CONTENT);
+
+    // Once the policy goes, so can the file. Uploading the same content again brings it back as a new version.
+    admin.call("DELETE", "/v1/tenants/acme/policies/p", None).await;
+    assert_eq!(admin.call("DELETE", "/v1/globals/artifacts/app.j2", None).await.0, StatusCode::NO_CONTENT);
+    let (_, list) = admin.call("GET", "/v1/globals/artifacts", None).await;
+    assert_eq!(list, json!([]));
+    let (s, again) = put_artifact(&admin, "/v1/globals/artifacts/app.j2", b"global\n").await;
+    assert_eq!((s, again["version"].clone()), (StatusCode::CREATED, json!(2)));
+
+    // A delivery that lists a file keeps it too.
+    put_artifact(&admin, "/v1/tenants/acme/artifacts/app.conf", b"x=1\n").await;
+    assert_eq!(admin.call("PUT", "/v1/tenants/acme/deliveries/prod", Some(json!({ "agent": "agent-1", "files": ["app.conf"] }))).await.0, StatusCode::CREATED);
+    assert_eq!(admin.call("DELETE", "/v1/tenants/acme/artifacts/app.conf", None).await.0, StatusCode::CONFLICT);
+    admin.call("DELETE", "/v1/tenants/acme/deliveries/prod", None).await;
+
+    // With approval required the delete is a change request, applied by another person.
+    admin.call("POST", "/v1/users", Some(json!({ "username": "ann", "password": "a-long-enough-password", "assignments": [{ "role": "approver", "tenant": "acme" }] }))).await;
+    let ann = admin.as_user("ann", "a-long-enough-password").await;
+    assert_eq!(admin.call("PUT", "/v1/tenants/acme/settings", Some(json!({ "approval_required": true }))).await.0, StatusCode::NO_CONTENT);
+    let (s, req) = admin.call("DELETE", "/v1/tenants/acme/artifacts/app.conf", None).await;
+    assert_eq!((s, req["op"].clone()), (StatusCode::ACCEPTED, json!("delete")), "{req}");
+    let (_, list) = admin.call("GET", "/v1/tenants/acme/artifacts", None).await;
+    assert!(names(&list).contains(&"app.conf:tenant".to_owned()));
+    let id = req["id"].as_i64().unwrap();
+    assert_eq!(ann.call("POST", &format!("/v1/tenants/acme/changes/{id}/approve"), Some(json!({}))).await.0, StatusCode::NO_CONTENT);
+    let (_, list) = admin.call("GET", "/v1/tenants/acme/artifacts", None).await;
+    assert_eq!(names(&list), ["app.j2:global"]);
+}

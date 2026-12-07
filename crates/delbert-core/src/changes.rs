@@ -355,6 +355,9 @@ async fn apply(st: &AppState, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, ow
             let size = c.payload["size"].as_i64().ok_or_else(bad)?;
             crate::artifacts::insert_version(tx, tid, &c.name, &sha, size, author).await?;
         }
+        ("artifact", "delete") => {
+            crate::artifacts::retire(tx, tid, &c.name, author).await.map_err(conflict)?;
+        }
         ("variable", "put") => {
             let body = crate::variables::NewVariable { value: c.payload["value"].clone(), locked: c.payload["locked"].as_bool().unwrap_or(false) };
             crate::variables::store_tx(tx, author, tid, &c.scope, &c.target, &c.name, &body).await?;
