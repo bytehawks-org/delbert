@@ -478,6 +478,12 @@ pub struct Http01 {
     pub port: Option<u16>,
 }
 
+/// DNS-01 challenge (`dns01: {}`): the TXT records go through the issuer's DNS settings (RFC 2136
+/// or acme-dns); the host needs no inbound port. The only way to wildcard names.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Dns01 {}
+
 /// A certificate the agent obtains and renews itself from an ACME CA (docs/CERTIFICATES.md,
 /// mode A). The private key is made on the host and never leaves it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -485,11 +491,15 @@ pub struct Http01 {
 pub struct CertificateSpec {
     /// Name of an ACME issuer of the tenant; its `allowed_domains` bound `domains`.
     pub issuer: String,
-    /// DNS names, the first one is the subject. No wildcards with HTTP-01.
+    /// DNS names, the first one is the subject. Wildcards (`*.example.com`) with DNS-01 only.
     pub domains: Vec<String>,
     #[serde(default)]
     pub key_type: KeyType,
-    pub http01: Http01,
+    /// Exactly one of `http01` and `dns01`.
+    #[serde(default)]
+    pub http01: Option<Http01>,
+    #[serde(default)]
+    pub dns01: Option<Dns01>,
     /// Certificate chain (leaf first), mode 0644.
     pub cert_path: String,
     /// Private key (PKCS#8 PEM), written before the certificate; `mode` (default 0600).

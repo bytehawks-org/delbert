@@ -97,3 +97,47 @@ async fn issuers_bound_the_names_and_reach_only_the_agents_that_use_them(pool: P
     let actions: Vec<String> = sqlx::query_scalar("SELECT action FROM audit_events WHERE action LIKE 'acme_issuer.%' ORDER BY seq").fetch_all(&pool).await.unwrap();
     assert_eq!(actions, ["acme_issuer.create", "acme_issuer.update", "acme_issuer.update", "acme_issuer.delete"]);
 }
+
+#[sqlx::test]
+async fn dns_credentials_reach_only_dns01_certificates_inside_the_zone(pool: PgPool) {
+    let admin = admin_client(state(pool.clone(), vec![Strategy::Error], None)).await;
+    admin.call("POST", "/v1/tenants", Some(json!({ "name": "acme" }))).await;
+    let agent = enroll_agent(&admin, "acme", "web-1").await;
+    admin.call("PUT", "/v1/tenants/acme/secrets/dns-tsig", Some(json!({ "value": "c2VjcmV0" }))).await;
+    let mut body = issuer();
+    body["eab_kid"] = Value::Null;
+    body["eab_secret"] = Value::Null;
+    body["allowed_domains"] = json!(["example.com", "*.example.com", "*.example.org"]);
+    body["dns"] = json!({ "provider": "rfc2136", "server": "192.168.10.53:53", "zone": "example.com", "tsig_name": "delbert", "tsig_secret": "dns-tsig" });
+    let mut bad = body.clone();
+    bad["dns"]["provider"] = json!("route53");
+    assert_eq!(admin.call("PUT", "/v1/tenants/acme/acme-issuers/le", Some(bad)).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(admin.call("PUT", "/v1/tenants/acme/acme-issuers/le", Some(body)).await.0, StatusCode::CREATED);
+    assert_eq!(admin.call("GET", "/v1/tenants/acme/acme-issuers/le", None).await.1["dns"]["zone"], "example.com");
+
+    let cert = |challenge: &str, domains: &str| {
+        json!({ "yaml": format!("apiVersion: delbert/v1\nkind: Policy\nmetadata: {{ name: tls, tenant: acme }}\nspec:\n  resources:\n    - id: web\n      certificate: {{ issuer: le, domains: [{domains}], {challenge}, cert_path: /etc/ssl/web.crt, key_path: /etc/ssl/web.key }}\n") })
+    };
+    let effective = || async {
+        let (_, issued) = admin.call("GET", "/v1/tenants/acme/agents/web-1/effective", None).await;
+        (verify(issued["token"].as_str().unwrap()), issued)
+    };
+
+    // HTTP-01: the issuer goes without its DNS settings, and the TSIG key stays in the Core.
+    admin.call("POST", "/v1/tenants/acme/policies", Some(cert("http01: { port: 80 }", "www.example.com"))).await;
+    let (eff, _) = effective().await;
+    assert_eq!(eff.resources.len(), 1);
+    assert!(eff.acme["le"].dns.is_none() && eff.secrets.is_empty());
+
+    // DNS-01 with a wildcard: settings and key, sealed to the agent.
+    admin.call("POST", "/v1/tenants/acme/policies", Some(cert("dns01: {}", "\"*.example.com\", example.com"))).await;
+    let (eff, _) = effective().await;
+    assert!(eff.acme["le"].dns.is_some());
+    assert_eq!(age::decrypt(&agent.age, &STANDARD.decode(&eff.secrets["dns-tsig"]).unwrap()).unwrap(), b"c2VjcmV0");
+
+    // Allowed by the issuer but outside the DNS zone it can update: held back.
+    let (_, saved) = admin.call("POST", "/v1/tenants/acme/policies", Some(cert("dns01: {}", "\"*.example.org\""))).await;
+    assert!(saved["warnings"].to_string().contains("outside its DNS zone example.com"), "{saved}");
+    let (eff, issued) = effective().await;
+    assert!(eff.resources.is_empty() && eff.secrets.is_empty(), "{issued}");
+}

@@ -74,6 +74,9 @@ fn issuer<'a>(spec: &CertificateSpec, ctx: &'a Ctx) -> Result<&'a AcmeIssuer> {
     if !issuer.directory.starts_with("https://") {
         bail!("issuer '{}': the directory must be an https URL", spec.issuer);
     }
+    if spec.dns01.is_some() && issuer.dns.is_none() {
+        bail!("issuer '{}' has no DNS settings for dns01", spec.issuer);
+    }
     Ok(issuer)
 }
 
@@ -224,8 +227,11 @@ async fn order_async(spec: &CertificateSpec, issuer: &AcmeIssuer, ctx: &Ctx) -> 
     let identifiers: Vec<Identifier> = spec.domains.iter().map(|d| Identifier::Dns(d.clone())).collect();
     let mut order = account.new_order(&NewOrder::new(&identifiers)).await.context("new order")?;
 
-    // HTTP-01: the answers, by token, served from the webroot or by the agent itself.
+    // HTTP-01: the answers by token, served from the webroot or by the agent itself.
+    // DNS-01: the TXT values by name, published through the issuer's DNS settings.
+    let kind = if spec.dns01.is_some() { ChallengeType::Dns01 } else { ChallengeType::Http01 };
     let mut answers: BTreeMap<String, String> = BTreeMap::new();
+    let mut txt: Vec<(String, String)> = Vec::new();
     let mut authorizations = order.authorizations();
     while let Some(authz) = authorizations.next().await {
         let mut authz = authz.context("authorization")?;
@@ -234,23 +240,32 @@ async fn order_async(spec: &CertificateSpec, issuer: &AcmeIssuer, ctx: &Ctx) -> 
             AuthorizationStatus::Pending => {}
             other => bail!("authorization is {other:?}"),
         }
-        let challenge = authz.challenge(ChallengeType::Http01).ok_or_else(|| anyhow!("the CA offers no http-01 challenge"))?;
-        answers.insert(challenge.token.clone(), challenge.key_authorization().as_str().to_string());
+        let challenge = authz.challenge(kind.clone()).ok_or_else(|| anyhow!("the CA offers no {kind:?} challenge"))?;
+        if spec.dns01.is_some() {
+            txt.push((challenge.identifier().to_string(), challenge.key_authorization().dns_value()));
+        } else {
+            answers.insert(challenge.token.clone(), challenge.key_authorization().as_str().to_string());
+        }
     }
-    let responder = Responder::start(spec, ctx, &answers).await?;
+    let responder = match (&issuer.dns, spec.dns01.is_some()) {
+        (Some(dns), true) => Responder::Dns(crate::dns01::publish(dns, &ctx.secrets, &txt).await?),
+        _ => Responder::start(spec, ctx, &answers).await?,
+    };
     let mut authorizations = order.authorizations();
     while let Some(authz) = authorizations.next().await {
         let mut authz = authz.context("authorization")?;
         if authz.status != AuthorizationStatus::Pending {
             continue;
         }
-        if let Some(mut challenge) = authz.challenge(ChallengeType::Http01) {
+        if let Some(mut challenge) = authz.challenge(kind.clone()) {
             challenge.set_ready().await.context("challenge")?;
         }
     }
     let retry = RetryPolicy::new().timeout(Duration::from_secs(120));
     let status = order.poll_ready(&retry).await;
-    responder.stop();
+    if let Some(note) = responder.stop().await {
+        ctx.notes.lock().expect("notes lock").push(note);
+    }
     match status.context("waiting for the validation")? {
         OrderStatus::Ready => {}
         other => {
@@ -362,11 +377,14 @@ enum Responder {
     Webroot(Vec<PathBuf>),
     /// A listener of the agent's own on the port.
     Port(tokio::task::JoinHandle<()>),
+    /// DNS-01 TXT records.
+    Dns(crate::dns01::Published),
 }
 
 impl Responder {
     async fn start(spec: &CertificateSpec, ctx: &Ctx, answers: &BTreeMap<String, String>) -> Result<Self> {
-        if let Some(webroot) = &spec.http01.webroot {
+        let http01 = spec.http01.clone().unwrap_or(delbert_policy::Http01 { webroot: None, port: None });
+        if let Some(webroot) = &http01.webroot {
             let dir = ctx.path(webroot).join(".well-known").join("acme-challenge");
             fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
             let mut files = Vec::new();
@@ -380,7 +398,7 @@ impl Responder {
             }
             return Ok(Responder::Webroot(files));
         }
-        let port = spec.http01.port.unwrap_or(80);
+        let port = http01.port.unwrap_or(80);
         let listener = match tokio::net::TcpListener::bind(("::", port)).await {
             Ok(l) => l,
             Err(_) => tokio::net::TcpListener::bind(("0.0.0.0", port)).await.with_context(|| format!("port {port} is busy or not allowed"))?,
@@ -393,11 +411,14 @@ impl Responder {
         })))
     }
 
-    fn stop(self) {
+    /// Withdraw the answers; `Some(note)` when that failed.
+    async fn stop(self) -> Option<String> {
         match self {
             Responder::Webroot(files) => files.iter().for_each(|f| drop(fs::remove_file(f))),
             Responder::Port(task) => task.abort(),
+            Responder::Dns(published) => return published.cleanup().await,
         }
+        None
     }
 }
 

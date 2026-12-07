@@ -474,15 +474,24 @@ fn check_more_verbs(r: &Resource, errors: &mut Vec<ValidationError>) {
             bad("certificate needs 1 to 100 domains".into());
         }
         let mut seen = std::collections::HashSet::new();
+        let dns = c.dns01.is_some();
         for d in &c.domains {
-            if !crate::valid_dns_name(d, false) || d.bytes().any(|b| b.is_ascii_uppercase()) || !seen.insert(d.as_str()) {
-                bad(format!("'{d}' must be a lowercase DNS name, without wildcard (HTTP-01), and unique"));
+            if !crate::valid_dns_name(d, dns) || d.bytes().any(|b| b.is_ascii_uppercase()) || !seen.insert(d.as_str()) {
+                bad(format!("'{d}' must be a lowercase DNS name, unique, and a wildcard only with dns01"));
             }
         }
-        if c.http01.webroot.is_some() == c.http01.port.is_some() || c.http01.port == Some(0) {
-            bad("http01 needs exactly one of 'webroot' or 'port' (1-65535)".into());
+        match &c.http01 {
+            Some(h) if c.dns01.is_none() => {
+                if h.webroot.is_some() == h.port.is_some() || h.port == Some(0) {
+                    bad("http01 needs exactly one of 'webroot' or 'port' (1-65535)".into());
+                }
+            }
+            Some(_) => bad("only one challenge: http01 or dns01".into()),
+            None if c.dns01.is_none() => bad("certificate needs a challenge: http01 or dns01".into()),
+            None => {}
         }
-        for p in [Some(&c.cert_path), Some(&c.key_path), c.http01.webroot.as_ref()].into_iter().flatten() {
+        let webroot = c.http01.as_ref().and_then(|h| h.webroot.as_ref());
+        for p in [Some(&c.cert_path), Some(&c.key_path), webroot].into_iter().flatten() {
             let rooted = p.starts_with('/') || crate::split_drive(p).is_some();
             if !rooted || !one_line(p) || p.split(['/', '\\']).any(|x| x == "..") {
                 bad(format!("path '{p}' must be absolute and without '..'"));
@@ -894,6 +903,7 @@ spec:
         from_yaml(&with(concat!(
             "    - id: web\n      certificate: { issuer: le, domains: [www.example.com, example.com], http01: { webroot: /var/www/acme }, cert_path: /etc/ssl/web.crt, key_path: /etc/ssl/web.key, group: nginx, mode: \"0640\" }\n",
             "    - id: api\n      certificate: { issuer: le, domains: [api.example.com], key_type: ecdsa-p384, http01: { port: 80 }, cert_path: /etc/ssl/api.crt, key_path: /etc/ssl/api.key, renew_before: 20d }\n",
+            "    - id: any\n      certificate: { issuer: le, domains: [\"*.example.com\", example.com], dns01: {}, cert_path: /etc/ssl/any.crt, key_path: /etc/ssl/any.key }\n",
         )))
         .unwrap();
         let base = "issuer: le, domains: [www.example.com], http01: { port: 80 }, cert_path: /c.crt, key_path: /c.key";
@@ -907,6 +917,9 @@ spec:
             "issuer: le, domains: [www.example.com], http01: { port: 80 }, cert_path: /c.crt, key_path: /c.crt".to_string(),
             "issuer: le, domains: [www.example.com], http01: { port: 80 }, cert_path: c.crt, key_path: /c.key".to_string(),
             "issuer: \"le/x\", domains: [www.example.com], http01: { port: 80 }, cert_path: /c.crt, key_path: /c.key".to_string(),
+            "issuer: le, domains: [www.example.com], cert_path: /c.crt, key_path: /c.key".to_string(),
+            "issuer: le, domains: [www.example.com], http01: { port: 80 }, dns01: {}, cert_path: /c.crt, key_path: /c.key".to_string(),
+            "issuer: le, domains: [\"*.*.example.com\"], dns01: {}, cert_path: /c.crt, key_path: /c.key".to_string(),
             format!("{base}, renew_before: 2w"),
             format!("{base}, key_type: rsa-1024"),
         ] {

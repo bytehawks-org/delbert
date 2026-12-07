@@ -204,7 +204,13 @@ PEBBLE_BIN=$PWD/bin/pebble PEBBLE_CHALLTESTSRV_BIN=$PWD/bin/pebble-challtestsrv 
   PEBBLE_DIR=$(go env GOMODCACHE)/github.com/letsencrypt/pebble/v2@v2.10.3 cargo test -p delbert-agent --test acme_pebble
 ```
 
-Seen on 2026-12-07 (Pebble 2.10.3): an order answered by the agent on the HTTP-01 port (two names, key 0600, leaf and chain, account kept, inventory entry with source `certificate`); a second run compliant with the same serial and no request; a reissue for other names through a webroot served by a plain HTTP server, tokens removed afterwards; a name outside `allowed_domains` refused before any request; a refused order (nobody answers on the port) failed, and the next run waited without contacting the CA. Not run: Let's Encrypt staging, EAB against a commercial CA.
+DNS-01 runs in two more tests of the same file: through acme-dns (a minimal acme-dns in the test sets the TXT in `pebble-challtestsrv`, which serves the CNAME from the challenge name), and through RFC 2136 against BIND when `DELBERT_TEST_BIND_IMAGE` names an image (Docker needed):
+
+```sh
+DELBERT_TEST_BIND_IMAGE=internetsystemsconsortium/bind9:9.20 PEBBLE_BIN=... cargo test -p delbert-agent --test acme_pebble
+```
+
+Seen on 2026-12-07 (Pebble 2.10.3, BIND 9.20): a certificate for `*.example.com` and `example.com` through a TSIG-signed update (both values at `_acme-challenge.example.com`, removed afterwards: `dig` finds nothing); a wrong TSIG key refused by BIND; an order through acme-dns following the CNAME; wrong acme-dns credentials refused. HTTP-01: an order answered by the agent on the HTTP-01 port (two names, key 0600, leaf and chain, account kept, inventory entry with source `certificate`); a second run compliant with the same serial and no request; a reissue for other names through a webroot served by a plain HTTP server, tokens removed afterwards; a name outside `allowed_domains` refused before any request; a refused order (nobody answers on the port) failed, and the next run waited without contacting the CA. Not run: Let's Encrypt staging, EAB against a commercial CA.
 
 ## Backup and restore drill
 

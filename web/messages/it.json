@@ -678,6 +678,20 @@
     "edit": "Modifica",
     "cancel": "Annulla",
     "delete": "Elimina",
-    "confirmDelete": "Eliminare l'issuer ACME {name}? Le risorse certificate che lo usano non vengono più consegnate; i file sugli host restano."
+    "confirmDelete": "Eliminare l'issuer ACME {name}? Le risorse certificate che lo usano non vengono più consegnate; i file sugli host restano.",
+    "dns": "DNS-01",
+    "dnsProvider": "Provider DNS-01",
+    "dnsServer": "Server primario (host:porta)",
+    "dnsZone": "Zona",
+    "tsigName": "Nome chiave TSIG",
+    "tsigAlgorithm": "Algoritmo TSIG",
+    "tsigSecret": "Chiave TSIG (nome di un segreto del tenant)",
+    "dnsApi": "URL API acme-dns",
+    "dnsCredentials": "Registrazioni acme-dns (nome di un segreto del tenant, formato acmedns.json)",
+    "provider": {
+      "none": "Nessuno (solo HTTP-01)",
+      "rfc2136": "RFC 2136 (TSIG)",
+      "acme_dns": "acme-dns"
+    }
   }
 }

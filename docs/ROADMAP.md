@@ -192,5 +192,5 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Secrets v2: versions and rollback, kinds (`opaque`, `password`, `tls`, `ssh_key`), metadata and expiry, generated values, `content_secret` for files, per-agent delivery records, expiry alerts ([CERTIFICATES.md](CERTIFICATES.md)) | to-do | 2026-12-07 |
 | Certificates: inventory and alerts, read-only `tls_watch` verb (certbot and other tools) ([CERTIFICATES.md](CERTIFICATES.md)); not yet: per-tenant thresholds, a run with certbot itself | complete | 2026-12-07 |
 | Certificates: ACME issuers of a tenant (CRUD, `allowed_domains`, EAB, private CA), `certificate` verb with HTTP-01 (webroot or the agent's port), tested against Pebble ([CERTIFICATES.md](CERTIFICATES.md)); not yet: shared issuers, RSA keys, ARI, `certificate.failed` | complete | 2026-12-07 |
-| Certificates: DNS-01 for the `certificate` verb (RFC 2136, `acme-dns`) ([CERTIFICATES.md](CERTIFICATES.md)) | to-do | 2026-12-07 |
+| Certificates: DNS-01 for the `certificate` verb (RFC 2136 with TSIG, `acme-dns`), wildcards; tested against Pebble with BIND ([CERTIFICATES.md](CERTIFICATES.md)); not yet: DNS provider HTTP APIs | complete | 2026-12-07 |
 | Certificates: central issuance by the Core (DNS-01) and import of bought certificates as `tls` secrets ([CERTIFICATES.md](CERTIFICATES.md)) | to-do | 2026-12-07 |

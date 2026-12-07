@@ -40,6 +40,7 @@ http = "1"
 http-body-util = "0.1"
 bytes = "1"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
+hickory-proto = { version = "0.26", default-features = false, features = ["std", "dnssec-ring"] }
 
 # Windows only: the Service Control Manager (the agent as a service, the `service` verb) and the
 # registry (host facts). Both are safe APIs; this crate stays free of `unsafe`.

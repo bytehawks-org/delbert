@@ -985,9 +985,7 @@ pub(crate) async fn compile_for(st: &AppState, tid: Uuid, agent: &str, groups: &
     let issuers = crate::acme_issuers::load(&st.pool, tid).await?;
     let mut compiled = compile::compile_with(&inputs, &st.strategies, &catalog, &|r| crate::acme_issuers::refusal(&issuers, r));
     compiled.acme = crate::acme_issuers::used(&issuers, &compiled.resources);
-    for i in compiled.acme.values() {
-        compiled.secrets.extend(i.eab_secret.clone());
-    }
+    compiled.secrets.extend(crate::acme_issuers::secrets(&compiled.acme).collect::<Vec<_>>());
     delbert_policy::validate_resources(&compiled.resources).map_err(|e| {
         tracing::error!("compiled policy for {agent} is invalid: {e:?}");
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "compiled policy is invalid")

@@ -77,6 +77,49 @@ pub struct AcmeIssuer {
     /// CA certificates (PEM) that alone are trusted for the directory's HTTPS: a private ACME CA.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca_pem: Option<String>,
+    /// How DNS-01 records are published. Delivered only to agents with a `dns01` certificate of
+    /// this issuer (the credentials can certify any name of the zone).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns: Option<AcmeDns>,
+}
+
+/// Where the agent publishes the `_acme-challenge` TXT records of DNS-01.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "provider", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AcmeDns {
+    /// Dynamic update (RFC 2136) signed with TSIG (RFC 8945), sent to the primary server of the
+    /// zone (BIND, Knot, PowerDNS), which is then asked for the records until they are there.
+    Rfc2136 {
+        /// `host:port` of the primary server (`192.168.10.53:53`).
+        server: String,
+        /// The zone that holds the `_acme-challenge` names (`example.com`).
+        zone: String,
+        /// TSIG key name and algorithm (`hmac-sha256` (default), `hmac-sha384`, `hmac-sha512`).
+        tsig_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tsig_algorithm: Option<String>,
+        /// Name of the secret (delivered in `secrets`) holding the base64 TSIG key.
+        tsig_secret: String,
+    },
+    /// An acme-dns server: each `_acme-challenge` name is a CNAME to an acme-dns subdomain, and
+    /// the credentials only update that subdomain's TXT record.
+    AcmeDns {
+        /// Base URL of the acme-dns API (`https://auth.example.com`).
+        api: String,
+        /// Name of the secret holding the registrations as JSON, keyed by domain like
+        /// certbot's `acmedns.json`: `{"example.com": {"username", "password", "subdomain"}}`.
+        credentials_secret: String,
+    },
+}
+
+impl AcmeDns {
+    /// The secret these settings need.
+    pub fn secret(&self) -> &str {
+        match self {
+            AcmeDns::Rfc2136 { tsig_secret, .. } => tsig_secret,
+            AcmeDns::AcmeDns { credentials_secret, .. } => credentials_secret,
+        }
+    }
 }
 
 /// Release of a quarantined version.

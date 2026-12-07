@@ -1877,6 +1877,13 @@ export interface components {
             contact?: string[];
             /** @description ACME directory URL, `https://` only (e.g. `https://acme-staging-v02.api.letsencrypt.org/directory`). */
             directory: string;
+            /**
+             * @description DNS-01 settings, for `dns01` certificates:
+             *     `{"provider": "rfc2136", "server": "192.168.10.53:53", "zone": "example.com", "tsig_name": "delbert", "tsig_algorithm": "hmac-sha256", "tsig_secret": "dns-tsig"}`
+             *     or `{"provider": "acme_dns", "api": "https://auth.example.com", "credentials_secret": "acme-dns"}`.
+             *     The credentials are tenant secrets, named here, delivered only to agents that use them.
+             */
+            dns?: Record<string, never> | null;
             /** @description External Account Binding key id, for CAs that require it; with `eab_secret`. */
             eab_kid?: string | null;
             /** @description Name of the tenant secret that holds the EAB HMAC key (base64url); with `eab_kid`. */

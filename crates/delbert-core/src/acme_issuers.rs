@@ -20,7 +20,7 @@ use axum::{
     http::StatusCode,
 };
 use delbert_policy::{Resource, domain_allowed, valid_dns_name};
-use delbert_wire::AcmeIssuer;
+use delbert_wire::{AcmeDns, AcmeIssuer};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{PgPool, types::Uuid};
@@ -57,6 +57,13 @@ pub struct AcmeIssuerBody {
     /// CA certificates (PEM) that alone are trusted for the directory's HTTPS: a private ACME CA.
     #[serde(default)]
     pub ca_pem: Option<String>,
+    /// DNS-01 settings, for `dns01` certificates:
+    /// `{"provider": "rfc2136", "server": "192.168.10.53:53", "zone": "example.com", "tsig_name": "delbert", "tsig_algorithm": "hmac-sha256", "tsig_secret": "dns-tsig"}`
+    /// or `{"provider": "acme_dns", "api": "https://auth.example.com", "credentials_secret": "acme-dns"}`.
+    /// The credentials are tenant secrets, named here, delivered only to agents that use them.
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub dns: Option<AcmeDns>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -107,6 +114,9 @@ fn check(body: &AcmeIssuerBody) -> ApiResult<()> {
         }
         _ => return Err(invalid("eab_kid and eab_secret go together")),
     }
+    if let Some(dns) = &body.dns {
+        check_dns(dns)?;
+    }
     if let Some(pem) = &body.ca_pem {
         use rustls::pki_types::{CertificateDer, pem::PemObject};
         if pem.len() > MAX_CA_PEM {
@@ -120,12 +130,41 @@ fn check(body: &AcmeIssuerBody) -> ApiResult<()> {
     Ok(())
 }
 
-type Row = (String, String, Vec<String>, Vec<String>, Option<String>, Option<String>, Option<String>, String, i64);
-const COLUMNS: &str = "name, directory, contact, allowed_domains, eab_kid, eab_secret, ca_pem, updated_by, (EXTRACT(EPOCH FROM updated_at))::bigint";
+fn check_dns(dns: &AcmeDns) -> ApiResult<()> {
+    let zone_name = |n: &str| valid_dns_name(n, false) && n.to_ascii_lowercase() == n;
+    match dns {
+        AcmeDns::Rfc2136 { server, zone, tsig_name, tsig_algorithm, tsig_secret } => {
+            let port_ok = server.rsplit_once(':').is_some_and(|(host, port)| !host.is_empty() && printable(host, 253) && port.parse::<u16>().is_ok_and(|p| p > 0));
+            if !port_ok {
+                return Err(invalid("dns.server: host:port of the zone's primary server"));
+            }
+            if !zone_name(zone) {
+                return Err(invalid("dns.zone: a lowercase DNS name"));
+            }
+            if !tsig_name.split('.').all(|l| !l.is_empty() && l.len() <= 63 && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')) || tsig_name.len() > 253 {
+                return Err(invalid("dns.tsig_name: a DNS name"));
+            }
+            if !matches!(tsig_algorithm.as_deref(), None | Some("hmac-sha256" | "hmac-sha384" | "hmac-sha512")) {
+                return Err(invalid("dns.tsig_algorithm: hmac-sha256, hmac-sha384 or hmac-sha512"));
+            }
+            check_name(tsig_secret, "dns.tsig_secret")
+        }
+        AcmeDns::AcmeDns { api, credentials_secret } => {
+            let url = reqwest::Url::parse(api).map_err(|_| invalid("dns.api is not a URL"))?;
+            if url.scheme() != "https" || url.host_str().is_none() || !url.username().is_empty() || api.len() > 2048 {
+                return Err(invalid("dns.api must be an https:// URL without credentials"));
+            }
+            check_name(credentials_secret, "dns.credentials_secret")
+        }
+    }
+}
+
+type Row = (String, String, Vec<String>, Vec<String>, Option<String>, Option<String>, Option<String>, Option<sqlx::types::Json<AcmeDns>>, String, i64);
+const COLUMNS: &str = "name, directory, contact, allowed_domains, eab_kid, eab_secret, ca_pem, dns, updated_by, (EXTRACT(EPOCH FROM updated_at))::bigint";
 
 fn out(r: Row) -> AcmeIssuerOut {
-    let (name, directory, contact, allowed_domains, eab_kid, eab_secret, ca_pem, updated_by, updated_at) = r;
-    AcmeIssuerOut { name, issuer: AcmeIssuerBody { directory, contact, allowed_domains, eab_kid, eab_secret, ca_pem }, updated_by, updated_at }
+    let (name, directory, contact, allowed_domains, eab_kid, eab_secret, ca_pem, dns, updated_by, updated_at) = r;
+    AcmeIssuerOut { name, issuer: AcmeIssuerBody { directory, contact, allowed_domains, eab_kid, eab_secret, ca_pem, dns: dns.map(|d| d.0) }, updated_by, updated_at }
 }
 
 #[utoipa::path(get, path = "/v1/tenants/{tenant}/acme-issuers", tag = "certificates", security(("bearer" = [])),
@@ -157,10 +196,10 @@ pub async fn put_acme_issuer(State(st): State<AppState>, Authn(user): Authn, Pat
     check(&body)?;
     let mut tx = st.pool.begin().await?;
     let created: bool = sqlx::query_scalar(
-        "INSERT INTO acme_issuers (tenant_id, name, directory, contact, allowed_domains, eab_kid, eab_secret, ca_pem, updated_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+        "INSERT INTO acme_issuers (tenant_id, name, directory, contact, allowed_domains, eab_kid, eab_secret, ca_pem, updated_by, dns) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
          ON CONFLICT (tenant_id, name) DO UPDATE SET directory = $3, contact = $4, allowed_domains = $5, eab_kid = $6, eab_secret = $7, ca_pem = $8, \
-             updated_by = $9, updated_at = now() \
+             updated_by = $9, dns = $10, updated_at = now() \
          RETURNING (xmax = 0)",
     )
     .bind(tid)
@@ -172,10 +211,11 @@ pub async fn put_acme_issuer(State(st): State<AppState>, Authn(user): Authn, Pat
     .bind(&body.eab_secret)
     .bind(&body.ca_pem)
     .bind(&user.username)
+    .bind(body.dns.as_ref().map(sqlx::types::Json))
     .fetch_one(&mut *tx)
     .await?;
     let details = json!({ "directory": body.directory, "contact": body.contact, "allowed_domains": body.allowed_domains, "eab_kid": body.eab_kid,
-        "eab_secret": body.eab_secret, "private_ca": body.ca_pem.is_some() });
+        "eab_secret": body.eab_secret, "private_ca": body.ca_pem.is_some(), "dns": body.dns });
     let action = if created { "acme_issuer.create" } else { "acme_issuer.update" };
     audit::append(&mut tx, &NewEvent { tenant_id: Some(tid), actor: &user.username, action, target: Some(&name), outcome: "ok", details }).await?;
     tx.commit().await?;
@@ -204,7 +244,7 @@ pub(crate) async fn load(pool: &PgPool, tid: Uuid) -> Result<BTreeMap<String, Ac
     let rows: Vec<Row> = sqlx::query_as(&format!("SELECT {COLUMNS} FROM acme_issuers WHERE tenant_id = $1")).bind(tid).fetch_all(pool).await?;
     Ok(rows
         .into_iter()
-        .map(|(name, directory, contact, allowed_domains, eab_kid, eab_secret, ca_pem, ..)| (name, AcmeIssuer { directory, contact, allowed_domains, eab_kid, eab_secret, ca_pem }))
+        .map(|(name, directory, contact, allowed_domains, eab_kid, eab_secret, ca_pem, dns, ..)| (name, AcmeIssuer { directory, contact, allowed_domains, eab_kid, eab_secret, ca_pem, dns: dns.map(|d| d.0) }))
         .collect())
 }
 
@@ -217,12 +257,42 @@ pub(crate) fn refusal(issuers: &BTreeMap<String, AcmeIssuer>, r: &Resource) -> O
         return Some((what, "missing: not applied".into()));
     };
     let outside: Vec<&str> = c.domains.iter().filter(|d| !domain_allowed(d, &issuer.allowed_domains)).map(String::as_str).collect();
-    (!outside.is_empty()).then(|| (what, format!("outside its allowed_domains ({}): not applied", outside.join(", "))))
+    if !outside.is_empty() {
+        return Some((what, format!("outside its allowed_domains ({}): not applied", outside.join(", "))));
+    }
+    if c.dns01.is_some() {
+        match &issuer.dns {
+            None => return Some((what, "no DNS settings for dns01: not applied".into())),
+            Some(AcmeDns::Rfc2136 { zone, .. }) => {
+                let base = |d: &'_ str| d.strip_prefix("*.").unwrap_or(d).to_string();
+                let outside: Vec<String> = c.domains.iter().map(|d| base(d)).filter(|d| d != zone && !d.ends_with(&format!(".{zone}"))).collect();
+                if !outside.is_empty() {
+                    return Some((what, format!("outside its DNS zone {zone} ({}): not applied", outside.join(", "))));
+                }
+            }
+            Some(AcmeDns::AcmeDns { .. }) => {}
+        }
+    }
+    None
 }
 
-/// The issuers the delivered resources use (the others stay in the Core), and the secrets they need.
+/// The issuers the delivered resources use (the others stay in the Core). The DNS settings go
+/// only with a `dns01` certificate: they can certify any name of the zone.
 pub(crate) fn used(issuers: &BTreeMap<String, AcmeIssuer>, resources: &[Resource]) -> BTreeMap<String, AcmeIssuer> {
-    resources.iter().filter_map(|r| r.certificate.as_ref()).filter_map(|c| issuers.get_key_value(&c.issuer)).map(|(k, v)| (k.clone(), v.clone())).collect()
+    let mut out: BTreeMap<String, AcmeIssuer> = BTreeMap::new();
+    for c in resources.iter().filter_map(|r| r.certificate.as_ref()) {
+        let Some(issuer) = issuers.get(&c.issuer) else { continue };
+        let entry = out.entry(c.issuer.clone()).or_insert_with(|| AcmeIssuer { dns: None, ..issuer.clone() });
+        if c.dns01.is_some() {
+            entry.dns.clone_from(&issuer.dns);
+        }
+    }
+    out
+}
+
+/// The tenant secrets the delivered issuers need (EAB key, DNS credentials).
+pub(crate) fn secrets(acme: &BTreeMap<String, AcmeIssuer>) -> impl Iterator<Item = String> + '_ {
+    acme.values().flat_map(|i| i.eab_secret.iter().cloned().chain(i.dns.as_ref().map(|d| d.secret().to_string())))
 }
 
 /// Save-time warnings of a policy: certificates whose issuer is missing or that ask for names
@@ -247,6 +317,7 @@ mod tests {
             eab_kid: None,
             eab_secret: None,
             ca_pem: None,
+            dns: None,
         }
     }
 
@@ -270,6 +341,22 @@ mod tests {
         let mut b = body();
         (b.eab_kid, b.eab_secret) = (Some("kid-1".into()), Some("acme-eab".into()));
         assert!(check(&b).is_ok());
+        let dns = |v: serde_json::Value| {
+            let mut b = body();
+            b.dns = Some(serde_json::from_value(v).unwrap());
+            check(&b).is_ok()
+        };
+        let rfc = serde_json::json!({ "provider": "rfc2136", "server": "192.168.10.53:53", "zone": "example.com", "tsig_name": "delbert", "tsig_secret": "dns-tsig" });
+        assert!(dns(rfc.clone()));
+        let mut v = rfc.clone();
+        v["server"] = "192.168.10.53".into();
+        assert!(!dns(v));
+        let mut v = rfc;
+        v["tsig_algorithm"] = "hmac-md5".into();
+        assert!(!dns(v));
+        assert!(dns(serde_json::json!({ "provider": "acme_dns", "api": "https://auth.example.com", "credentials_secret": "acme-dns" })));
+        assert!(!dns(serde_json::json!({ "provider": "acme_dns", "api": "http://auth.example.com", "credentials_secret": "acme-dns" })));
+        assert!(serde_json::from_value::<AcmeDns>(serde_json::json!({ "provider": "route53" })).is_err());
     }
 
     #[test]
@@ -277,7 +364,7 @@ mod tests {
         let yaml = "apiVersion: delbert/v1\nkind: Policy\nmetadata: { name: t, tenant: example }\nspec:\n  resources:\n    - id: web\n      certificate: { issuer: le, domains: [www.example.com, www.example.org], http01: { port: 80 }, cert_path: /etc/ssl/w.crt, key_path: /etc/ssl/w.key }\n    - id: f\n      file: { path: /etc/f }\n";
         let resources = delbert_policy::from_yaml(yaml).unwrap().spec.resources;
         let b = body();
-        let issuer = AcmeIssuer { directory: b.directory, contact: b.contact, allowed_domains: b.allowed_domains, eab_kid: None, eab_secret: None, ca_pem: None };
+        let issuer = AcmeIssuer { directory: b.directory, contact: b.contact, allowed_domains: b.allowed_domains, eab_kid: None, eab_secret: None, ca_pem: None, dns: None };
         let mut issuers = BTreeMap::new();
         assert_eq!(refusal(&issuers, &resources[0]).unwrap().1, "missing: not applied");
         issuers.insert("le".to_string(), issuer);

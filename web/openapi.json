@@ -6379,6 +6379,13 @@
             "type": "string",
             "description": "ACME directory URL, `https://` only (e.g. `https://acme-staging-v02.api.letsencrypt.org/directory`)."
           },
+          "dns": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "DNS-01 settings, for `dns01` certificates:\n`{\"provider\": \"rfc2136\", \"server\": \"192.168.10.53:53\", \"zone\": \"example.com\", \"tsig_name\": \"delbert\", \"tsig_algorithm\": \"hmac-sha256\", \"tsig_secret\": \"dns-tsig\"}`\nor `{\"provider\": \"acme_dns\", \"api\": \"https://auth.example.com\", \"credentials_secret\": \"acme-dns\"}`.\nThe credentials are tenant secrets, named here, delivered only to agents that use them."
+          },
           "eab_kid": {
             "type": [
               "string",

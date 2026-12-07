@@ -678,6 +678,20 @@
     "edit": "Edit",
     "cancel": "Cancel",
     "delete": "Delete",
-    "confirmDelete": "Delete the ACME issuer {name}? Certificate resources that use it stop being delivered; the files on the hosts stay."
+    "confirmDelete": "Delete the ACME issuer {name}? Certificate resources that use it stop being delivered; the files on the hosts stay.",
+    "dns": "DNS-01",
+    "dnsProvider": "DNS-01 provider",
+    "dnsServer": "Primary server (host:port)",
+    "dnsZone": "Zone",
+    "tsigName": "TSIG key name",
+    "tsigAlgorithm": "TSIG algorithm",
+    "tsigSecret": "TSIG key (name of a tenant secret)",
+    "dnsApi": "acme-dns API URL",
+    "dnsCredentials": "acme-dns registrations (name of a tenant secret, acmedns.json format)",
+    "provider": {
+      "none": "None (HTTP-01 only)",
+      "rfc2136": "RFC 2136 (TSIG)",
+      "acme_dns": "acme-dns"
+    }
   }
 }
