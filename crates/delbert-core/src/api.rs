@@ -340,6 +340,11 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tenants/{tenant}/agents/{agent}/effective", get(effective))
         .route("/v1/tenants/{tenant}/certificates", get(crate::certinv::list_certificates))
         .route("/v1/tenants/{tenant}/certificates/{id}", axum::routing::delete(crate::certinv::forget_certificate))
+        .route("/v1/tenants/{tenant}/acme-issuers", get(crate::acme_issuers::list_acme_issuers))
+        .route(
+            "/v1/tenants/{tenant}/acme-issuers/{name}",
+            get(crate::acme_issuers::get_acme_issuer).put(crate::acme_issuers::put_acme_issuer).delete(crate::acme_issuers::delete_acme_issuer),
+        )
         .route("/v1/tenants/{tenant}/agents/{agent}/remediation/force", post(crate::remediation::force).delete(crate::remediation::cancel))
         .route("/v1/tenants/{tenant}/policies", get(list_policies).post(create_policy))
         .route("/v1/tenants/{tenant}/policies/validate", post(validate_policy_dry_run))
@@ -976,7 +981,13 @@ pub(crate) async fn compile_for(st: &AppState, tid: Uuid, agent: &str, groups: &
         }
     }
     let catalog = crate::artifacts::catalog(st, tid).await?;
-    let mut compiled = compile::compile(&inputs, &st.strategies, &catalog);
+    // A certificate whose issuer is missing, or that asks for names outside it, is left out.
+    let issuers = crate::acme_issuers::load(&st.pool, tid).await?;
+    let mut compiled = compile::compile_with(&inputs, &st.strategies, &catalog, &|r| crate::acme_issuers::refusal(&issuers, r));
+    compiled.acme = crate::acme_issuers::used(&issuers, &compiled.resources);
+    for i in compiled.acme.values() {
+        compiled.secrets.extend(i.eab_secret.clone());
+    }
     delbert_policy::validate_resources(&compiled.resources).map_err(|e| {
         tracing::error!("compiled policy for {agent} is invalid: {e:?}");
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "compiled policy is invalid")
@@ -1025,7 +1036,7 @@ pub async fn issue(st: &AppState, tenant: String, agent: String, actor: &str) ->
     }
 
     // The version only moves when the compiled content changes.
-    let content = serde_json::to_value((&compiled.vars, &compiled.resources, &compiled.artifacts, &secret_digests)).expect("serializable");
+    let content = serde_json::to_value((&compiled.vars, &compiled.resources, &compiled.artifacts, &secret_digests, &compiled.acme)).expect("serializable");
     let hash = Sha256::digest(delbert_wire::canonical::to_vec(&content).map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?).to_vec();
     if stored_hash.as_deref() != Some(&hash) {
         version += 1;
@@ -1060,6 +1071,7 @@ pub async fn issue(st: &AppState, tenant: String, agent: String, actor: &str) ->
             secrets: sealed,
             resources: compiled.resources,
             trust: st.trust.clone(),
+            acme: compiled.acme,
             force: force_version.zip(force_id).map(|(v, id)| delbert_wire::Force { version: v as u64, id }),
         })
         .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;

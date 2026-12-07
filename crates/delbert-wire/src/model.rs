@@ -53,6 +53,30 @@ pub struct EffectivePolicy {
     /// (docs/REMEDIATION.md). Honoured once per `id`, only because the payload is signed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub force: Option<Force>,
+    /// ACME issuers named by `certificate` resources, by name (docs/CERTIFICATES.md).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub acme: BTreeMap<String, AcmeIssuer>,
+}
+
+/// An ACME CA as the agent needs it. Delivered only to agents whose policy asks for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcmeIssuer {
+    /// Directory URL (`https://`).
+    pub directory: String,
+    #[serde(default)]
+    pub contact: Vec<String>,
+    /// Names the agent may request; it checks them again before ordering.
+    pub allowed_domains: Vec<String>,
+    /// External Account Binding: key id, and the name of the secret (delivered in `secrets`)
+    /// holding the base64url HMAC key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eab_kid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eab_secret: Option<String>,
+    /// CA certificates (PEM) that alone are trusted for the directory's HTTPS: a private ACME CA.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_pem: Option<String>,
 }
 
 /// Release of a quarantined version.

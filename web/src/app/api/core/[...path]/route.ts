@@ -31,10 +31,10 @@ const ALLOWED: Record<string, RegExp[]> = {
     new RegExp(`^(${T}|/v1/globals)/changes/\\d+/(approve|reject|withdraw)$`),
     new RegExp(`^/v1/users/${SEG}/tokens$`),
   ],
-  PUT: [new RegExp(`^${T}/(settings|assignments/${SEG})$`), new RegExp(`^${T}/secrets/${SEG}$`), new RegExp(`^${T}/(artifacts|variables)/${SEG}$`), new RegExp(`^/v1/globals/(artifacts|variables)/${SEG}$`), new RegExp(`^/v1/globals/settings$`), new RegExp(`^/v1/(users|roles|sso/providers|content/sources)/${SEG}$`), new RegExp(`^${T}/agents/${SEG}$`)],
+  PUT: [new RegExp(`^${T}/(settings|assignments/${SEG})$`), new RegExp(`^${T}/(secrets|acme-issuers)/${SEG}$`), new RegExp(`^${T}/(artifacts|variables)/${SEG}$`), new RegExp(`^/v1/globals/(artifacts|variables)/${SEG}$`), new RegExp(`^/v1/globals/settings$`), new RegExp(`^/v1/(users|roles|sso/providers|content/sources)/${SEG}$`), new RegExp(`^${T}/agents/${SEG}$`)],
   DELETE: [
     new RegExp(`^${T}/enrollment-keys/${SEG}$`),
-    new RegExp(`^${T}/(secrets|variables)/${SEG}$`),
+    new RegExp(`^${T}/(secrets|variables|acme-issuers)/${SEG}$`),
     new RegExp(`^/v1/globals/variables/${SEG}$`),
     new RegExp(`^/v1/(users|roles|sso/providers|content/sources|tenants|proxies)/${SEG}$`),
     new RegExp(`^${T}/agents/${SEG}$`),

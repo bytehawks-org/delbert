@@ -146,7 +146,8 @@
     "overrides": "sostituisce il condiviso",
     "own": "proprio",
     "variables": "Variabili",
-    "changes": "Richieste di modifica"
+    "changes": "Richieste di modifica",
+    "acmeIssuers": "Issuer ACME"
   },
   "agents": {
     "title": "Agent",
@@ -659,5 +660,24 @@
       "error": "Errore",
       "stale": "Non aggiornato"
     }
+  },
+  "acmeIssuers": {
+    "title": "Issuer ACME",
+    "note": "Le CA da cui gli agent ordinano i certificati (Let's Encrypt, una CA commerciale con EAB, una CA ACME privata) e i nomi che possono richiedere: una risorsa certificate che chiede altri nomi non viene consegnata. Delbert non è una CA: ogni agent ordina il proprio certificato.",
+    "name": "Nome",
+    "directory": "URL directory",
+    "allowedDomains": "Domini ammessi",
+    "contact": "Contatto",
+    "eab": "EAB",
+    "eabKid": "Key id EAB",
+    "eabSecret": "Segreto EAB (nome di un segreto del tenant)",
+    "caPem": "Certificati CA privata (PEM, facoltativo)",
+    "updatedBy": "Aggiornato da",
+    "none": "Nessun issuer ACME.",
+    "save": "Salva issuer",
+    "edit": "Modifica",
+    "cancel": "Annulla",
+    "delete": "Elimina",
+    "confirmDelete": "Eliminare l'issuer ACME {name}? Le risorse certificate che lo usano non vengono più consegnate; i file sugli host restano."
   }
 }

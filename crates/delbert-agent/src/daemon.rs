@@ -223,6 +223,8 @@ impl Agent<'_> {
         ctx.vars = policy.vars.clone();
         ctx.secrets = secrets;
         ctx.artifact_hashes = policy.artifacts.iter().map(|(n, a)| (n.clone(), a.sha256.clone())).collect();
+        ctx.acme = policy.acme.clone();
+        ctx.data_dir = self.cfg.state_dir.join("acme");
         ctx
     }
 

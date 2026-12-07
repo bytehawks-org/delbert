@@ -12,4 +12,4 @@ pub mod trust;
 
 pub use jws::{Expect, Signer, VerifyError, Verifier};
 pub use trust::{TrustUpdate, TrustedKey};
-pub use model::{ArtifactRef, EffectivePolicy, Force, SCHEMA};
+pub use model::{AcmeIssuer, ArtifactRef, EffectivePolicy, Force, SCHEMA};

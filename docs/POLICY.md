@@ -76,6 +76,7 @@ A policy (and the variables and tenant files of a content repository) may contai
 | `mount` | Filesystem in `/etc/fstab` and mounted (**implemented**, see "Mounts") | `path`, `src`, `fstype`, `opts`, `state` (mounted, present, unmounted, absent), `dump`, `passno` | mount |
 | `command` | Restricted exec (**implemented**, off by default: see "Commands") | `argv`, `creates`/`onlyif`/`unless`, `user`, `timeout_seconds`, `cwd`, `env` | command |
 | `tls_watch` | Read certificate files and report them to the inventory (**implemented**, read-only, see "Certificates") | `paths`, `warn_before` | - |
+| `certificate` | Obtain and renew a certificate from an ACME CA, on the host (**implemented**, HTTP-01, see "Certificates") | `issuer`, `domains`, `key_type`, `http01`, `cert_path`, `key_path`, `owner`, `group`, `mode`, `renew_before` | community.crypto.acme_certificate |
 | `container` | Docker/Podman container (**implemented**, see "Containers") | `name`, `image` (digest recommended), `state`, `ports`, `volumes`, `env`, `env_from`, `secret_from`, `restart`, `command`, `engine` | docker_container |
 | `container_volume` / `container_network` | Docker/Podman objects | `name`, `state`, driver options | docker_volume/network |
 
@@ -258,6 +259,25 @@ The agent downloads the file itself (outbound HTTPS, the system's trust store, t
 ```
 
 `tls_watch` reads certificate files (PEM, the first certificate of the file, or DER) and sends their public fields (subject, names, issuer, serial, validity, SHA-256) to the Core's certificate inventory with every report ([CERTIFICATES.md](CERTIFICATES.md), mode C). It never changes or runs anything: certbot or another tool renews the certificate on its own timer, and Delbert only sees the result. The resource is **not compliant** (drift, not a failure) while a file is missing, unreadable, not valid yet, expired, or expires within `warn_before`; in apply mode the drift is reported as it is, nothing is applied. It cannot `notify` or be a handler. Paths may be Windows drive paths. At most 50 paths per resource.
+
+```yaml
+- id: web-cert
+  certificate:
+    issuer: letsencrypt                 # an ACME issuer of the tenant (Core: /v1/tenants/{t}/acme-issuers)
+    domains: [www.example.com, example.com]   # the first one is the subject; no wildcards (HTTP-01)
+    key_type: ecdsa-p256                # or ecdsa-p384
+    http01: { webroot: /var/www/acme }  # or { port: 80 }: the agent answers itself while the order lasts
+    cert_path: /etc/ssl/delbert/web.crt # leaf + chain, 0644
+    key_path: /etc/ssl/delbert/web.key  # PKCS#8 PEM, `mode` (default 0600)
+    group: nginx
+    mode: "0640"
+    renew_before: 30d                   # default 30d
+  notify: [reload-nginx]
+```
+
+`certificate` makes the key on the host and orders the certificate from the issuer's ACME CA itself (RFC 8555, [CERTIFICATES.md](CERTIFICATES.md) mode A): Delbert is not a CA and the key never leaves the host. The check reads only the two files and never contacts the CA: a new order is needed when a file is missing, the key does not match the certificate, the key type or the names differ, or the certificate expires within `renew_before`; otherwise only owner and mode are repaired. HTTP-01 is answered through `webroot` (token files under `<webroot>/.well-known/acme-challenge/`, removed afterwards) or by the agent on `port` (exactly one of them). The key is written before the certificate, both crash-safely.
+
+The issuer is a delegation boundary: the tenant administrator lists the names its agents may request (`allowed_domains`, `*.example.com` covers every name below `example.com`). A resource whose issuer is missing or that asks for another name is warned about at save and **left out of the effective policy** with a conflict (with what depends on it); the agent checks the names again before ordering. The issuer reaches only the agents whose policy uses it, inside the signed policy; its EAB key is a tenant secret sealed to the agent. A failed order fails the resource and is retried after 5 minutes, doubling up to 24 hours (the memo, like the ACME account key, is in the agent's state directory: losing it only means a new account and an earlier retry). The certificate is reported to the inventory like `tls_watch` (source `certificate`). Paths and file clashes are checked like `file` (two resources cannot own the same certificate or key file).
 
 The Core keeps one inventory row per agent and path (`GET /v1/tenants/{t}/certificates`, the console's Certificates page), records a renewal (another certificate at the same path) as `certificate.renewed`, and raises `certificate.expiring` / `certificate.expired` once per threshold (`DELBERT_CERT_ALERT_DAYS`, default `30,14,7`) in the audit trail, which the SIEM export forwards. What an agent reports about its own files is informational: shown, never used for a decision.
 

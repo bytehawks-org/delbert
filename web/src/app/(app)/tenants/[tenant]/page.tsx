@@ -5,6 +5,7 @@ import { ArtifactUpload } from "@/components/artifact-upload";
 import { ChangeRequests } from "@/components/change-requests";
 import { EnrollmentKeys } from "@/components/enrollment-keys";
 import { SecretsPanel } from "@/components/secrets-panel";
+import { AcmeIssuersPanel } from "@/components/acme-issuers-panel";
 import { VariablesPanel } from "@/components/variables-panel";
 import { AgentAdmin } from "@/components/agent-admin";
 import { TenantAccess } from "@/components/tenant-access";
@@ -30,7 +31,7 @@ export default async function Tenant({ params }: Props) {
   const tAgents = await getTranslations("agentAdmin");
   const api = core(token);
   const p = { params: { path: { tenant } } };
-  const [agents, policies, artifacts, secrets, keys, assignments, settings, roles, variables, changes] = await Promise.all([
+  const [agents, policies, artifacts, secrets, keys, assignments, settings, roles, variables, changes, issuers] = await Promise.all([
     unwrapAll((after) => api.GET("/v1/tenants/{tenant}/agents", { params: { path: { tenant }, query: { limit: PAGE, after } } })),
     unwrapAll((after) => api.GET("/v1/tenants/{tenant}/policies", { params: { path: { tenant }, query: { limit: PAGE, after } } })),
     api.GET("/v1/tenants/{tenant}/artifacts", p),
@@ -41,6 +42,7 @@ export default async function Tenant({ params }: Props) {
     api.GET("/v1/roles"),
     api.GET("/v1/tenants/{tenant}/variables", p),
     api.GET("/v1/tenants/{tenant}/changes", { params: { path: { tenant }, query: { limit: 50 } } }),
+    api.GET("/v1/tenants/{tenant}/acme-issuers", p),
   ]);
   const [a, pol, art, sec, ek] = [agents, policies, unwrap(artifacts), unwrap(secrets), unwrap(keys)];
   const [asg, cfg, rl, vars, chg] = [unwrap(assignments), unwrap(settings), unwrap(roles), unwrap(variables), unwrap(changes)];
@@ -129,6 +131,11 @@ export default async function Tenant({ params }: Props) {
           {sec ? <SecretsPanel tenant={tenant} canWrite={can(me, "secrets:write", tenant)} secrets={sec.map((x) => ({ name: x.name, updated_by: x.updated_by, updatedLabel: stamp(x.updated_at) }))} /> : denied}
         </Card>
       </div>
+      {unwrap(issuers) && (
+        <Card id="acme-issuers" title={t("acmeIssuers")}>
+          <AcmeIssuersPanel tenant={tenant} issuers={unwrap(issuers) ?? []} canWrite={can(me, "secrets:write", tenant)} />
+        </Card>
+      )}
       {vars && (
         <Card id="variables" title={t("variables")}>
           <VariablesPanel tenant={tenant} variables={vars} canWrite={can(me, "policies:write", tenant)} />

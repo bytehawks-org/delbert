@@ -229,6 +229,7 @@ mod tests {
             resources: delbert_policy::from_yaml(yaml).unwrap().spec.resources,
             trust: None,
             force: None,
+            acme: Default::default(),
         }
     }
 

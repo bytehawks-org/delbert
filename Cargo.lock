@@ -1028,6 +1028,7 @@ dependencies = [
  "anyhow",
  "async-nats",
  "base64 0.22.1",
+ "bytes",
  "clap",
  "delbert-fs",
  "delbert-pki",
@@ -1035,7 +1036,10 @@ dependencies = [
  "delbert-wire",
  "futures",
  "hmac",
+ "http",
+ "http-body-util",
  "if-addrs",
+ "instant-acme",
  "minijinja",
  "rand_core 0.6.4",
  "rcgen",
@@ -2100,6 +2104,7 @@ dependencies = [
  "log",
  "rustls",
  "rustls-native-certs",
+ "rustls-platform-verifier",
  "tokio",
  "tokio-rustls",
  "tower-service",
@@ -2383,6 +2388,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "879f10e63c20629ecabbb64a8010319738c66a5cd0c29b02d63d272b03751d01"
 dependencies = [
  "generic-array",
+]
+
+[[package]]
+name = "instant-acme"
+version = "0.8.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6960de33c1f8e1e4915a6fdf070c5c31d3befda6524a8f518b6e9a478e2f76e"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "bytes",
+ "http",
+ "http-body",
+ "http-body-util",
+ "httpdate",
+ "hyper-rustls",
+ "rcgen",
+ "ring",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

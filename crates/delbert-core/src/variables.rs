@@ -490,13 +490,21 @@ fn vars_used(names: std::collections::HashSet<String>) -> std::collections::BTre
 /// not an error: a variable may be created after the policy. Nothing here can fail a save; a
 /// problem while checking is logged and yields no warning.
 pub async fn policy_warnings(st: &AppState, tid: sqlx::types::Uuid, yaml: &str) -> Vec<String> {
-    match warnings_inner(st, tid, yaml).await {
+    let mut warnings = match warnings_inner(st, tid, yaml).await {
         Ok(w) => w,
         Err(e) => {
             tracing::warn!("could not check the variables of a policy: {e}");
             Vec::new()
         }
+    };
+    // Certificates whose ACME issuer is missing or does not cover their names.
+    if let Ok(policy) = delbert_policy::from_yaml(yaml) {
+        match crate::acme_issuers::policy_warnings(&st.pool, tid, &policy).await {
+            Ok(w) => warnings.extend(w),
+            Err(e) => tracing::warn!("could not check the ACME issuers of a policy: {e}"),
+        }
     }
+    warnings
 }
 
 async fn warnings_inner(st: &AppState, tid: sqlx::types::Uuid, yaml: &str) -> Result<Vec<String>, String> {

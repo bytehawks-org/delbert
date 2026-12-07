@@ -58,6 +58,8 @@ pub struct Compiled {
     pub artifacts: BTreeMap<String, ArtifactRef>,
     /// Union of the secret names requested by the targeting policies.
     pub secrets: BTreeSet<String>,
+    /// ACME issuers the remaining `certificate` resources use (set by the caller, which has them).
+    pub acme: BTreeMap<String, delbert_wire::AcmeIssuer>,
 }
 
 /// Names of the artifacts a resource references (`artifact://<name>`).
@@ -85,6 +87,13 @@ fn same_desired(a: &Resource, b: &Resource) -> bool {
 
 /// `catalog` holds the artifacts that exist (latest version of each name).
 pub fn compile(inputs: &[PolicyInput], chain: &[Strategy], catalog: &BTreeMap<String, ArtifactRef>) -> Compiled {
+    compile_with(inputs, chain, catalog, &|_| None)
+}
+
+/// Like [`compile`], with `refuse`: a check of each resource on its own (for example a
+/// `certificate` whose issuer is missing). `Some((what, why))` leaves the resource, and its
+/// dependents, out with a conflict.
+pub fn compile_with(inputs: &[PolicyInput], chain: &[Strategy], catalog: &BTreeMap<String, ArtifactRef>, refuse: &dyn Fn(&Resource) -> Option<(String, String)>) -> Compiled {
     let mut inputs: Vec<&PolicyInput> = inputs.iter().collect();
     inputs.sort_by(|a, b| a.name.cmp(&b.name));
 
@@ -105,6 +114,9 @@ pub fn compile(inputs: &[PolicyInput], chain: &[Strategy], catalog: &BTreeMap<St
     for e in entries.iter_mut() {
         if let Some(name) = artifact_names(&e.res).into_iter().find(|n| !catalog.contains_key(*n)) {
             conflicts.push(Conflict { what: format!("artifact '{name}'"), resources: vec![e.res.id.clone()], resolution: "missing: not applied".into() });
+            e.removed = true;
+        } else if let Some((what, resolution)) = refuse(&e.res) {
+            conflicts.push(Conflict { what, resources: vec![e.res.id.clone()], resolution });
             e.removed = true;
         }
     }
@@ -223,7 +235,7 @@ pub fn compile(inputs: &[PolicyInput], chain: &[Strategy], catalog: &BTreeMap<St
         .collect();
     let secrets = inputs.iter().flat_map(|p| p.secrets.iter().cloned()).collect();
 
-    Compiled { resources, vars, conflicts, artifacts, secrets }
+    Compiled { resources, vars, conflicts, artifacts, secrets, acme: BTreeMap::new() }
 }
 
 #[cfg(test)]

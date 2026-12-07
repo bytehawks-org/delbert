@@ -42,12 +42,17 @@ pub struct Ctx {
     pub notes: std::sync::Mutex<Vec<String>>,
     /// Certificates read by `tls_watch` during a run, for the Core's inventory. Taken by `run`.
     pub certificates: std::sync::Mutex<Vec<serde_json::Value>>,
+    /// ACME issuers delivered with the signed policy, by name (the `certificate` verb).
+    pub acme: BTreeMap<String, delbert_wire::AcmeIssuer>,
+    /// The agent's own data directory for the `certificate` verb (ACME accounts, failure memo);
+    /// empty: nothing is kept between runs.
+    pub data_dir: PathBuf,
 }
 
 impl Ctx {
     pub fn new(root: PathBuf, artifacts: PathBuf) -> Self {
         let runner: Arc<dyn Runner> = if root == Path::new("/") { Arc::new(SystemRunner) } else { Arc::new(SandboxRunner) };
-        Ctx { root, artifacts, vars: BTreeMap::new(), secrets: BTreeMap::new(), artifact_hashes: BTreeMap::new(), facts_dir: PathBuf::new(), cron_allow: Vec::new(), command_allow: Vec::new(), hash_key: Vec::new(), secrets_dir: "/run/delbert/secrets".into(), runner, notes: std::sync::Mutex::new(Vec::new()), certificates: std::sync::Mutex::new(Vec::new()) }
+        Ctx { root, artifacts, vars: BTreeMap::new(), secrets: BTreeMap::new(), artifact_hashes: BTreeMap::new(), facts_dir: PathBuf::new(), cron_allow: Vec::new(), command_allow: Vec::new(), hash_key: Vec::new(), secrets_dir: "/run/delbert/secrets".into(), runner, notes: std::sync::Mutex::new(Vec::new()), certificates: std::sync::Mutex::new(Vec::new()), acme: BTreeMap::new(), data_dir: PathBuf::new() }
     }
 
     /// Map an absolute policy path into the root. A Windows drive path (`C:/app` or `C:\app`)
@@ -136,6 +141,8 @@ fn subject(r: &Resource) -> String {
         &x.path
     } else if let Some(x) = &r.tls_watch {
         x.paths.first().unwrap_or(&r.id)
+    } else if let Some(x) = &r.certificate {
+        &x.cert_path
     } else if let Some(x) = &r.command {
         // The program only: arguments may carry values that are not for the audit trail.
         x.argv.first().unwrap_or(&r.id)
@@ -199,6 +206,8 @@ fn verb_of(r: &Resource) -> Option<&dyn Verb> {
     } else if let Some(v) = &r.command {
         Some(v)
     } else if let Some(v) = &r.tls_watch {
+        Some(v)
+    } else if let Some(v) = &r.certificate {
         Some(v)
     } else {
         None
@@ -367,7 +376,13 @@ pub fn run(resources: &[Resource], ctx: &Ctx, mode: Mode) -> Report {
         };
         record(r, s, started, &mut report);
     }
-    report.certificates = std::mem::take(&mut *ctx.certificates.lock().expect("certificates lock"));
+    // A resource checked twice (before and after apply) reported its file twice: the last read wins.
+    let mut seen = HashSet::new();
+    let mut certificates = std::mem::take(&mut *ctx.certificates.lock().expect("certificates lock"));
+    certificates.reverse();
+    certificates.retain(|c| seen.insert(c["path"].as_str().unwrap_or_default().to_string()));
+    certificates.reverse();
+    report.certificates = certificates;
     report
 }
 

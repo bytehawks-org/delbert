@@ -5,6 +5,7 @@
 //! when `check` found drift, and the result is verified by checking again.
 
 pub mod accounts;
+pub mod acme;
 pub mod command;
 pub mod containers;
 pub mod cron;

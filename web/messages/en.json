@@ -146,7 +146,8 @@
     "overrides": "overrides shared",
     "own": "own",
     "variables": "Variables",
-    "changes": "Change requests"
+    "changes": "Change requests",
+    "acmeIssuers": "ACME issuers"
   },
   "agents": {
     "title": "Agents",
@@ -659,5 +660,24 @@
       "error": "Error",
       "stale": "Stale"
     }
+  },
+  "acmeIssuers": {
+    "title": "ACME issuers",
+    "note": "The CAs agents order certificates from (Let's Encrypt, a commercial CA with EAB, a private ACME CA) and the names they may request: a certificate resource that asks for other names is not delivered. Delbert is not a CA: each agent orders its own certificate.",
+    "name": "Name",
+    "directory": "Directory URL",
+    "allowedDomains": "Allowed domains",
+    "contact": "Contact",
+    "eab": "EAB",
+    "eabKid": "EAB key id",
+    "eabSecret": "EAB secret (name of a tenant secret)",
+    "caPem": "Private CA certificates (PEM, optional)",
+    "updatedBy": "Updated by",
+    "none": "No ACME issuers.",
+    "save": "Save issuer",
+    "edit": "Edit",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "confirmDelete": "Delete the ACME issuer {name}? Certificate resources that use it stop being delivered; the files on the hosts stay."
   }
 }

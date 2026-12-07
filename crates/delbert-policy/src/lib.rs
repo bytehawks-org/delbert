@@ -200,6 +200,8 @@ pub struct Resource {
     pub command: Option<CommandSpec>,
     #[serde(default)]
     pub tls_watch: Option<TlsWatchSpec>,
+    #[serde(default)]
+    pub certificate: Option<CertificateSpec>,
 }
 
 impl Resource {
@@ -222,6 +224,7 @@ impl Resource {
             ("mount", self.mount.is_some()),
             ("command", self.command.is_some()),
             ("tls_watch", self.tls_watch.is_some()),
+            ("certificate", self.certificate.is_some()),
         ]
         .into_iter()
         .filter_map(|(name, set)| set.then_some(name))
@@ -455,6 +458,79 @@ impl TlsWatchSpec {
     pub fn warn_seconds(&self) -> Option<i64> {
         parse_duration(self.warn_before.as_deref().unwrap_or(Self::DEFAULT_WARN))
     }
+}
+
+/// Key algorithm of a certificate requested by the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeyType {
+    #[default]
+    EcdsaP256,
+    EcdsaP384,
+}
+
+/// HTTP-01 challenge: exactly one of `webroot` (a directory a web server already serves as
+/// `/.well-known/acme-challenge/`) or `port` (the agent answers itself, only while the order lasts).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Http01 {
+    pub webroot: Option<String>,
+    pub port: Option<u16>,
+}
+
+/// A certificate the agent obtains and renews itself from an ACME CA (docs/CERTIFICATES.md,
+/// mode A). The private key is made on the host and never leaves it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CertificateSpec {
+    /// Name of an ACME issuer of the tenant; its `allowed_domains` bound `domains`.
+    pub issuer: String,
+    /// DNS names, the first one is the subject. No wildcards with HTTP-01.
+    pub domains: Vec<String>,
+    #[serde(default)]
+    pub key_type: KeyType,
+    pub http01: Http01,
+    /// Certificate chain (leaf first), mode 0644.
+    pub cert_path: String,
+    /// Private key (PKCS#8 PEM), written before the certificate; `mode` (default 0600).
+    pub key_path: String,
+    pub owner: Option<String>,
+    pub group: Option<String>,
+    pub mode: Option<String>,
+    /// Renew when the certificate expires within this window: `<n>d` or `<n>h`. Default `30d`.
+    #[serde(default)]
+    pub renew_before: Option<String>,
+}
+
+impl CertificateSpec {
+    pub const DEFAULT_RENEW: &'static str = "30d";
+
+    pub fn renew_seconds(&self) -> Option<i64> {
+        parse_duration(self.renew_before.as_deref().unwrap_or(Self::DEFAULT_RENEW))
+    }
+}
+
+/// Is `domain` inside the delegation of an issuer? An entry is a name (that name only) or
+/// `*.<zone>` (every name below the zone, at any depth, not the zone itself). Case is ignored.
+pub fn domain_allowed(domain: &str, allowed: &[String]) -> bool {
+    let d = domain.to_ascii_lowercase();
+    allowed.iter().any(|a| {
+        let a = a.to_ascii_lowercase();
+        match a.strip_prefix("*.") {
+            Some(zone) => d.len() > zone.len() + 1 && d.ends_with(zone) && d.as_bytes()[d.len() - zone.len() - 1] == b'.',
+            None => d == a,
+        }
+    })
+}
+
+/// A DNS name a certificate may carry: labels of letters, digits and hyphens, at most 253 bytes;
+/// `wildcard` allows a leading `*.`.
+pub fn valid_dns_name(name: &str, wildcard: bool) -> bool {
+    let name = if wildcard { name.strip_prefix("*.").unwrap_or(name) } else { name };
+    !name.is_empty()
+        && name.len() <= 253
+        && name.contains('.')
+        && name.split('.').all(|l| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
 }
 
 /// A duration written `<n>d` (days) or `<n>h` (hours), at most 400 days, in seconds.

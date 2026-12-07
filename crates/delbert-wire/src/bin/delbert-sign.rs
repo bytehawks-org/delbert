@@ -96,6 +96,7 @@ fn main() -> anyhow::Result<()> {
                 resources: parsed.spec.resources,
                 trust: None,
                 force: None,
+                acme: Default::default(),
             };
             println!("{}", Signer::new(SigningKey::from_bytes(&seed), kid).sign(&effective)?);
         }

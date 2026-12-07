@@ -191,5 +191,6 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | External providers: AWS KMS/Secrets Manager, Azure Key Vault/Managed HSM, Google Cloud KMS/Secret Manager | to-do | 2026-10-24 |
 | Secrets v2: versions and rollback, kinds (`opaque`, `password`, `tls`, `ssh_key`), metadata and expiry, generated values, `content_secret` for files, per-agent delivery records, expiry alerts ([CERTIFICATES.md](CERTIFICATES.md)) | to-do | 2026-12-07 |
 | Certificates: inventory and alerts, read-only `tls_watch` verb (certbot and other tools) ([CERTIFICATES.md](CERTIFICATES.md)); not yet: per-tenant thresholds, a run with certbot itself | complete | 2026-12-07 |
-| Certificates: ACME issuers (CRUD, `allowed_domains`), `certificate` verb with HTTP-01 and DNS-01 (RFC 2136, `acme-dns`), tests against Pebble ([CERTIFICATES.md](CERTIFICATES.md)) | to-do | 2026-12-07 |
+| Certificates: ACME issuers of a tenant (CRUD, `allowed_domains`, EAB, private CA), `certificate` verb with HTTP-01 (webroot or the agent's port), tested against Pebble ([CERTIFICATES.md](CERTIFICATES.md)); not yet: shared issuers, RSA keys, ARI, `certificate.failed` | complete | 2026-12-07 |
+| Certificates: DNS-01 for the `certificate` verb (RFC 2136, `acme-dns`) ([CERTIFICATES.md](CERTIFICATES.md)) | to-do | 2026-12-07 |
 | Certificates: central issuance by the Core (DNS-01) and import of bought certificates as `tls` secrets ([CERTIFICATES.md](CERTIFICATES.md)) | to-do | 2026-12-07 |

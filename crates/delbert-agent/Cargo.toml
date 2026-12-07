@@ -35,6 +35,11 @@ serde_yaml_ng.workspace = true
 hmac = "0.12"
 if-addrs.workspace = true
 x509-parser = "0.18"
+instant-acme = { version = "0.8.6", default-features = false, features = ["ring"] }
+http = "1"
+http-body-util = "0.1"
+bytes = "1"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
 
 # Windows only: the Service Control Manager (the agent as a service, the `service` verb) and the
 # registry (host facts). Both are safe APIs; this crate stays free of `unsafe`.
@@ -44,5 +49,4 @@ winreg = "0.56"
 
 [dev-dependencies]
 tempfile.workspace = true
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
 time = "0.3"

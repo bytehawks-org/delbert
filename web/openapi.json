@@ -3206,6 +3206,187 @@
         ]
       }
     },
+    "/v1/tenants/{tenant}/acme-issuers": {
+      "get": {
+        "tags": [
+          "certificates"
+        ],
+        "description": "Requires `secrets:read`.",
+        "operationId": "list_acme_issuers",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AcmeIssuerOut"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/acme-issuers/{name}": {
+      "get": {
+        "tags": [
+          "certificates"
+        ],
+        "description": "Requires `secrets:read`.",
+        "operationId": "get_acme_issuer",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcmeIssuerOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "certificates"
+        ],
+        "description": "Create or replace an issuer. Requires `secrets:write`. Agents whose policy uses it get the change with their next effective policy.",
+        "operationId": "put_acme_issuer",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcmeIssuerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "certificates"
+        ],
+        "description": "Requires `secrets:write`. `certificate` resources that name it are left out of the effective policies (with a conflict); the files on the hosts stay.",
+        "operationId": "delete_acme_issuer",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/tenants/{tenant}/agents": {
       "get": {
         "tags": [
@@ -6165,6 +6346,84 @@
   },
   "components": {
     "schemas": {
+      "AcmeIssuerBody": {
+        "type": "object",
+        "description": "An issuer as written: `PUT /v1/tenants/{tenant}/acme-issuers/{name}`.",
+        "required": [
+          "directory",
+          "allowed_domains"
+        ],
+        "properties": {
+          "allowed_domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names agents may request: `www.example.com`, or `*.example.com` for any name below\n`example.com` (not `example.com` itself). 1 to 100 entries."
+          },
+          "ca_pem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "CA certificates (PEM) that alone are trusted for the directory's HTTPS: a private ACME CA."
+          },
+          "contact": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Account contacts, `mailto:` URLs."
+          },
+          "directory": {
+            "type": "string",
+            "description": "ACME directory URL, `https://` only (e.g. `https://acme-staging-v02.api.letsencrypt.org/directory`)."
+          },
+          "eab_kid": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "External Account Binding key id, for CAs that require it; with `eab_secret`."
+          },
+          "eab_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name of the tenant secret that holds the EAB HMAC key (base64url); with `eab_kid`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AcmeIssuerOut": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AcmeIssuerBody"
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "updated_by",
+              "updated_at"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Unix seconds."
+              },
+              "updated_by": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
       "AgentOut": {
         "type": "object",
         "required": [

@@ -194,6 +194,18 @@ Seen on 2026-11-10: `deploy:x:1800:1800:Deploy user:/home/deploy:/bin/bash`, `gr
 - **`get_url`:** on the development host with a sandbox root (`delbert-agent apply get.yaml --root /tmp/r`): a file fetched over HTTPS from `raw.githubusercontent.com` with its real hash was written (identical to the local copy); the same URL with a wrong hash failed with "nothing was written" and left no file.
 - **`mount` and `command`:** the static agent as root in `docker run --privileged debian:13-slim`, policy: a directory, a `tmpfs` mounted on it (`opts: "size=8m,noexec"`), a command `touch` with `creates` as `user: nobody`, and a `sleep 30` with `timeout_seconds: 2`. Seen on 2026-11-10: without `DELBERT_COMMAND_ALLOW` the commands fail with the allow-list message; with it, `/proc/mounts` shows `tmpfs /srv/scratch tmpfs rw,noexec,relatime,size=8192k`, `/etc/fstab` has the line, the marker file belongs to uid 65534, the slow command is reported as `timed out after 2s and was killed`; a second check finds mount and marker compliant. Not run: NFS or block devices, `remount` on a real mount, a busy unmount.
 
+## The `certificate` verb against Pebble
+
+`crates/delbert-agent/tests/acme_pebble.rs` runs the verb against Pebble, Let's Encrypt's test CA, with `pebble-challtestsrv` as DNS server (every name resolves to 127.0.0.1). It is skipped unless the binaries are given; ghcr.io (Pebble's image) may be blocked, so build them from source:
+
+```sh
+GOBIN=$PWD/bin go install github.com/letsencrypt/pebble/v2/cmd/{pebble,pebble-challtestsrv}@v2.10.3
+PEBBLE_BIN=$PWD/bin/pebble PEBBLE_CHALLTESTSRV_BIN=$PWD/bin/pebble-challtestsrv \
+  PEBBLE_DIR=$(go env GOMODCACHE)/github.com/letsencrypt/pebble/v2@v2.10.3 cargo test -p delbert-agent --test acme_pebble
+```
+
+Seen on 2026-12-07 (Pebble 2.10.3): an order answered by the agent on the HTTP-01 port (two names, key 0600, leaf and chain, account kept, inventory entry with source `certificate`); a second run compliant with the same serial and no request; a reissue for other names through a webroot served by a plain HTTP server, tokens removed afterwards; a name outside `allowed_domains` refused before any request; a refused order (nobody answers on the port) failed, and the next run waited without contacting the CA. Not run: Let's Encrypt staging, EAB against a commercial CA.
+
 ## Backup and restore drill
 
 Run on 2026-11-15 with Docker 29 on the container install (thin images from the static binaries, no web UI), following [install.md](install.md) "Backup and restore" to the letter.

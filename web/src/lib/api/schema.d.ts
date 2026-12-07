@@ -1118,6 +1118,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenant}/acme-issuers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Requires `secrets:read`. */
+        get: operations["list_acme_issuers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenant}/acme-issuers/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Requires `secrets:read`. */
+        get: operations["get_acme_issuer"];
+        /** @description Create or replace an issuer. Requires `secrets:write`. Agents whose policy uses it get the change with their next effective policy. */
+        put: operations["put_acme_issuer"];
+        post?: never;
+        /** @description Requires `secrets:write`. `certificate` resources that name it are left out of the effective policies (with a conflict); the files on the hosts stay. */
+        delete: operations["delete_acme_issuer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenant}/agents": {
         parameters: {
             query?: never;
@@ -1828,6 +1864,33 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description An issuer as written: `PUT /v1/tenants/{tenant}/acme-issuers/{name}`. */
+        AcmeIssuerBody: {
+            /**
+             * @description Names agents may request: `www.example.com`, or `*.example.com` for any name below
+             *     `example.com` (not `example.com` itself). 1 to 100 entries.
+             */
+            allowed_domains: string[];
+            /** @description CA certificates (PEM) that alone are trusted for the directory's HTTPS: a private ACME CA. */
+            ca_pem?: string | null;
+            /** @description Account contacts, `mailto:` URLs. */
+            contact?: string[];
+            /** @description ACME directory URL, `https://` only (e.g. `https://acme-staging-v02.api.letsencrypt.org/directory`). */
+            directory: string;
+            /** @description External Account Binding key id, for CAs that require it; with `eab_secret`. */
+            eab_kid?: string | null;
+            /** @description Name of the tenant secret that holds the EAB HMAC key (base64url); with `eab_kid`. */
+            eab_secret?: string | null;
+        };
+        AcmeIssuerOut: components["schemas"]["AcmeIssuerBody"] & {
+            name: string;
+            /**
+             * Format: int64
+             * @description Unix seconds.
+             */
+            updated_at: number;
+            updated_by: string;
+        };
         AgentOut: {
             compliant?: boolean | null;
             /**
@@ -5319,6 +5382,131 @@ export interface operations {
             };
             /** @description The tenant still has agents */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_acme_issuers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcmeIssuerOut"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_acme_issuer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcmeIssuerOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_acme_issuer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcmeIssuerBody"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_acme_issuer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,6 +1,7 @@
 //! Certificate inventory (docs/CERTIFICATES.md "Inventory and alerts").
 //!
-//! Agents report what their `tls_watch` resources read; every report that carries the inventory
+//! Agents report what their `tls_watch` resources read and the certificates their `certificate`
+//! resources keep (field `source`); every report that carries the inventory
 //! replaces that agent's rows. The Core keeps the public fields only (a certificate is public),
 //! records renewals in the audit trail and raises `certificate.expiring` / `certificate.expired`
 //! once per threshold (`DELBERT_CERT_ALERT_DAYS`, default 30,14,7), so the SIEM sink sees them.
@@ -43,6 +44,8 @@ pub fn parse_alert_days(s: &str) -> Result<Vec<i32>, String> {
 /// One certificate as reported, bounded and cleaned. `None` when the entry has no usable path.
 #[derive(Debug, PartialEq)]
 struct Entry {
+    /// `tls_watch` (default) or `certificate`.
+    source: &'static str,
     resource: String,
     path: String,
     sha256: Option<String>,
@@ -64,7 +67,8 @@ fn entry(v: &Value) -> Option<Entry> {
     let resource = text(&v["resource"], 128).unwrap_or_default();
     let error = text(&v["error"], 256);
     let sha256 = v["sha256"].as_str().filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_ascii_lowercase);
-    let mut e = Entry { resource, path, sha256: None, serial: None, subject: None, issuer: None, sans: vec![], not_before: None, not_after: None, error };
+    let source = if v["source"] == "certificate" { "certificate" } else { "tls_watch" };
+    let mut e = Entry { source, resource, path, sha256: None, serial: None, subject: None, issuer: None, sans: vec![], not_before: None, not_after: None, error };
     // The certificate's fields count only together, with a hash and a validity.
     if let (Some(sha), Some(nb), Some(na)) = (sha256, v["not_before"].as_i64(), v["not_after"].as_i64()) {
         e.sha256 = Some(sha);
@@ -85,21 +89,21 @@ fn entry(v: &Value) -> Option<Entry> {
 pub async fn store(pool: &PgPool, tenant: &str, agent: &str, list: &Value) -> Result<(), audit::AuditError> {
     let Some(items) = list.as_array() else { return Ok(()) };
     let mut entries: Vec<Entry> = items.iter().filter_map(entry).take(MAX_PER_AGENT).collect();
-    entries.dedup_by(|a, b| a.path == b.path);
+    entries.dedup_by(|a, b| a.source == b.source && a.path == b.path);
     let mut tx = pool.begin().await?;
     let Some((tid, aid)): Option<(Uuid, Uuid)> =
         sqlx::query_as("SELECT t.id, a.id FROM agents a JOIN tenants t ON t.id = a.tenant_id WHERE t.name = $1 AND a.name = $2").bind(tenant).bind(agent).fetch_optional(&mut *tx).await?
     else {
         return Ok(());
     };
-    let before: Vec<(String, Option<String>)> = sqlx::query_as("SELECT path, sha256 FROM certificates WHERE agent_id = $1 AND source = 'tls_watch' FOR UPDATE").bind(aid).fetch_all(&mut *tx).await?;
+    let before: Vec<(String, String, Option<String>)> = sqlx::query_as("SELECT source, path, sha256 FROM certificates WHERE agent_id = $1 FOR UPDATE").bind(aid).fetch_all(&mut *tx).await?;
     let actor = format!("agent:{tenant}/{agent}");
     for e in &entries {
-        let previous = before.iter().find(|(p, _)| *p == e.path).and_then(|(_, s)| s.clone());
+        let previous = before.iter().find(|(s, p, _)| s == e.source && *p == e.path).and_then(|(_, _, h)| h.clone());
         // A missing or unreadable file keeps the last certificate seen there, with the error.
         sqlx::query(
             "INSERT INTO certificates (tenant_id, agent_id, source, resource, path, sha256, serial, subject, issuer, sans, not_before, not_after, error) \
-             VALUES ($1, $2, 'tls_watch', $3, $4, $5, $6, $7, $8, $9, to_timestamp($10), to_timestamp($11), $12) \
+             VALUES ($1, $2, $13, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10), to_timestamp($11), $12) \
              ON CONFLICT (agent_id, source, path) DO UPDATE SET resource = EXCLUDED.resource, error = EXCLUDED.error, last_seen = now(), \
                  renewed_at = CASE WHEN EXCLUDED.sha256 IS NOT NULL AND certificates.sha256 IS NOT NULL AND EXCLUDED.sha256 <> certificates.sha256 THEN now() ELSE certificates.renewed_at END, \
                  alerted_days = CASE WHEN EXCLUDED.sha256 IS NOT NULL AND EXCLUDED.sha256 IS DISTINCT FROM certificates.sha256 THEN NULL ELSE certificates.alerted_days END, \
@@ -121,18 +125,19 @@ pub async fn store(pool: &PgPool, tenant: &str, agent: &str, list: &Value) -> Re
         .bind(e.not_before.map(|t| t as f64))
         .bind(e.not_after.map(|t| t as f64))
         .bind(&e.error)
+        .bind(e.source)
         .execute(&mut *tx)
         .await?;
         if let (Some(old), Some(new)) = (&previous, &e.sha256)
             && old != new
         {
-            let details = json!({ "resource": e.resource, "previous_sha256": old, "sha256": new, "serial": e.serial, "not_after": e.not_after, "sans": e.sans });
+            let details = json!({ "source": e.source, "resource": e.resource, "previous_sha256": old, "sha256": new, "serial": e.serial, "not_after": e.not_after, "sans": e.sans });
             audit::append(&mut tx, &NewEvent { tenant_id: Some(tid), actor: &actor, action: "certificate.renewed", target: Some(&format!("{agent}:{}", e.path)), outcome: "ok", details }).await?;
         }
     }
     // What the agent no longer watches (the resource left its policy) leaves the inventory.
-    let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
-    sqlx::query("DELETE FROM certificates WHERE agent_id = $1 AND source = 'tls_watch' AND NOT (path = ANY($2))").bind(aid).bind(&paths).execute(&mut *tx).await?;
+    let keys: Vec<String> = entries.iter().map(|e| format!("{}:{}", e.source, e.path)).collect();
+    sqlx::query("DELETE FROM certificates WHERE agent_id = $1 AND NOT (source || ':' || path = ANY($2))").bind(aid).bind(&keys).execute(&mut *tx).await?;
     Ok(tx.commit().await?)
 }
 

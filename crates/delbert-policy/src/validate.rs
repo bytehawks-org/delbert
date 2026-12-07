@@ -135,6 +135,15 @@ fn path_role(r: &Resource) -> Option<(&str, Role<'_>)> {
 /// Two resources of the same policy governing the same thing (the "resource
 /// key" of docs/POLICY.md). The Core reuses this idea across policies.
 pub fn clash(a: &Resource, b: &Resource) -> Option<String> {
+    // A certificate writes two files: nobody else may write either.
+    fn cert_files(r: &Resource) -> Option<Vec<&str>> {
+        r.certificate.as_ref().map(|c| vec![c.cert_path.as_str(), c.key_path.as_str()])
+    }
+    if let Some(files) = cert_files(a).or_else(|| cert_files(b)) {
+        let other = if a.certificate.is_some() { b } else { a };
+        let theirs: Vec<&str> = cert_files(other).unwrap_or_else(|| path_role(other).map(|(p, _)| vec![p]).unwrap_or_default());
+        return files.iter().find(|p| theirs.contains(p)).map(|p| format!("file '{p}'"));
+    }
     if let (Some(x), Some(y)) = (&a.package, &b.package) {
         return (x.name == y.name).then(|| format!("package '{}'", x.name));
     }
@@ -455,6 +464,41 @@ fn check_more_verbs(r: &Resource, errors: &mut Vec<ValidationError>) {
         }
         if g.sha256.len() != 64 || !g.sha256.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)) {
             bad("get_url requires 'sha256' (64 lowercase hexadecimal digits)".into());
+        }
+    }
+    if let Some(c) = &r.certificate {
+        if c.issuer.is_empty() || c.issuer.len() > 64 || !c.issuer.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+            bad(format!("invalid issuer name '{}'", c.issuer));
+        }
+        if c.domains.is_empty() || c.domains.len() > 100 {
+            bad("certificate needs 1 to 100 domains".into());
+        }
+        let mut seen = std::collections::HashSet::new();
+        for d in &c.domains {
+            if !crate::valid_dns_name(d, false) || d.bytes().any(|b| b.is_ascii_uppercase()) || !seen.insert(d.as_str()) {
+                bad(format!("'{d}' must be a lowercase DNS name, without wildcard (HTTP-01), and unique"));
+            }
+        }
+        if c.http01.webroot.is_some() == c.http01.port.is_some() || c.http01.port == Some(0) {
+            bad("http01 needs exactly one of 'webroot' or 'port' (1-65535)".into());
+        }
+        for p in [Some(&c.cert_path), Some(&c.key_path), c.http01.webroot.as_ref()].into_iter().flatten() {
+            let rooted = p.starts_with('/') || crate::split_drive(p).is_some();
+            if !rooted || !one_line(p) || p.split(['/', '\\']).any(|x| x == "..") {
+                bad(format!("path '{p}' must be absolute and without '..'"));
+            }
+        }
+        if c.cert_path == c.key_path {
+            bad("'cert_path' and 'key_path' must differ".into());
+        }
+        if c.renew_seconds().is_none() {
+            bad("'renew_before' must be <n>d or <n>h, at most 400d".into());
+        }
+        if c.mode.as_deref().is_some_and(|m| !((3..=4).contains(&m.len()) && m.chars().all(|ch| ('0'..='7').contains(&ch)))) {
+            bad("invalid 'mode'".into());
+        }
+        if r.handler {
+            bad("a certificate cannot be a handler".into());
         }
     }
     if let Some(w) = &r.tls_watch {
@@ -843,6 +887,39 @@ spec:
         assert_eq!(crate::parse_duration("21d"), Some(21 * 86_400));
         assert_eq!(crate::parse_duration("12h"), Some(43_200));
         assert_eq!(crate::parse_duration("d"), None);
+    }
+
+    #[test]
+    fn certificates_are_validated_and_their_files_are_their_own() {
+        from_yaml(&with(concat!(
+            "    - id: web\n      certificate: { issuer: le, domains: [www.example.com, example.com], http01: { webroot: /var/www/acme }, cert_path: /etc/ssl/web.crt, key_path: /etc/ssl/web.key, group: nginx, mode: \"0640\" }\n",
+            "    - id: api\n      certificate: { issuer: le, domains: [api.example.com], key_type: ecdsa-p384, http01: { port: 80 }, cert_path: /etc/ssl/api.crt, key_path: /etc/ssl/api.key, renew_before: 20d }\n",
+        )))
+        .unwrap();
+        let base = "issuer: le, domains: [www.example.com], http01: { port: 80 }, cert_path: /c.crt, key_path: /c.key";
+        for bad in [
+            "issuer: le, domains: [], http01: { port: 80 }, cert_path: /c.crt, key_path: /c.key".to_string(),
+            "issuer: le, domains: [\"*.example.com\"], http01: { port: 80 }, cert_path: /c.crt, key_path: /c.key".to_string(),
+            "issuer: le, domains: [WWW.example.com], http01: { port: 80 }, cert_path: /c.crt, key_path: /c.key".to_string(),
+            "issuer: le, domains: [localhost], http01: { port: 80 }, cert_path: /c.crt, key_path: /c.key".to_string(),
+            "issuer: le, domains: [www.example.com], http01: { }, cert_path: /c.crt, key_path: /c.key".to_string(),
+            "issuer: le, domains: [www.example.com], http01: { port: 80, webroot: /w }, cert_path: /c.crt, key_path: /c.key".to_string(),
+            "issuer: le, domains: [www.example.com], http01: { port: 80 }, cert_path: /c.crt, key_path: /c.crt".to_string(),
+            "issuer: le, domains: [www.example.com], http01: { port: 80 }, cert_path: c.crt, key_path: /c.key".to_string(),
+            "issuer: \"le/x\", domains: [www.example.com], http01: { port: 80 }, cert_path: /c.crt, key_path: /c.key".to_string(),
+            format!("{base}, renew_before: 2w"),
+            format!("{base}, key_type: rsa-1024"),
+        ] {
+            assert!(from_yaml(&with(&format!("    - id: r\n      certificate: {{ {bad} }}\n"))).is_err(), "accepted: {bad}");
+        }
+        let e = errors(&with(&format!("    - id: a\n      certificate: {{ {base} }}\n    - id: b\n      copy: {{ content: x, dest: /c.key }}\n")));
+        assert!(e.iter().any(|e| matches!(e, ValidationError::Conflict { .. })), "{e:?}");
+        assert!(crate::domain_allowed("www.example.com", &["*.example.com".into()]));
+        assert!(crate::domain_allowed("a.b.example.com", &["*.example.com".into()]));
+        assert!(!crate::domain_allowed("example.com", &["*.example.com".into()]));
+        assert!(!crate::domain_allowed("badexample.com", &["*.example.com".into()]));
+        assert!(crate::domain_allowed("Example.com", &["example.com".into()]));
+        assert!(!crate::domain_allowed("www.example.com", &["example.com".into()]));
     }
 
     fn container_policy(container: &str, secrets: &str) -> String {
