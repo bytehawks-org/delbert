@@ -52,7 +52,7 @@ The owner decided to close every open item of size S or M of the 2026-12-07 asse
 | 1b.3 | **Done 2026-12-07** (pinning replaced by request checks: the server key changes at every start). NATS callout: verify the request JWT signature against the pinned server key (F-07), `xkey` encryption of request and response, disconnect of a revoked agent's connections; CRL published by the Core and checked by the HTTPS endpoints | 1.7 | M | tests against the live NATS server; SECURITY-REVIEW F-07 closed |
 | 1b.4 | **Done 2026-12-07.** Four-eyes approval for shared artifacts and variables (tenant setting, like policies); service accounts (users of kind `service`, token only) | 2.5 | M | API tests for submit/approve/reject; RBAC.md updated |
 | 1b.5 | **Done 2026-12-07** (delivery at least once, with `seq` for deduplication). SIEM: scheduled export of the audit trail to a sink (syslog RFC 5424 over TLS, HTTP POST of NDJSON) with a cursor, so nothing is lost or sent twice; retention of exported events behind the anchors | 2.3 | M | tests with a local sink; install.md section |
-| 1b.6 | Agent as a systemd service on an RPM host (package install, `service`, drift, remediation), like the Debian run of 0.3 | 0.3 | S | TESTING.md records the run |
+| 1b.6 | **Done 2026-12-07** (AlmaLinux 10: the Fedora mirrors were not reachable from the test environment). Agent as a systemd service on an RPM host (package install, `service`, drift, remediation), like the Debian run of 0.3 | 0.3 | S | TESTING.md records the run |
 
 ## Phase 2 - Requirements of `CLAUDE.md` not met yet
 

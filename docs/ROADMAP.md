@@ -106,7 +106,8 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Orphans: console preview of the paths a save would remove; offline CLI; `line_in_file` lines | to-do | 2026-11-01 |
 | Remediation: `verify` / `on_failure` / `stop` / `start` per service, atomic whole-policy rollback to the last known good, quarantine, inconsistent state in the Core, forced release (`agents:remediate`), audit events ([REMEDIATION.md](REMEDIATION.md)) | complete | 2026-11-01 |
 | Remediation: run on a real systemd host (done 2026-11-15; it found that no rollback could ever start, fixed) | complete | 2026-11-15 |
-| Remediation: Windows services and Podman containers; HTTP probe; console page to see and force an inconsistent agent; `kill` and forced release on a real host | to-do | 2026-11-15 |
+| Agent on an RPM host (AlmaLinux 10): install, `package`, `service`, drift, upgrade, rollback, forced release, removal | complete | 2026-12-07 |
+| Remediation: Windows services and Podman containers; HTTP probe; console page to see and force an inconsistent agent; `kill: after_timeout` on a real host | to-do | 2026-11-15 |
 | Repository layout: policies/files/templates/variables per tenant, group and host; folder-implied target; `target.agents`; variables from a repository; template repository ([REPOSITORY.md](REPOSITORY.md)) | complete | 2026-11-01 |
 | Online editor: Monaco in the console, validation as you type, commit to a new branch, `writable` sources, `content:edit` | complete | 2026-11-01 |
 | Repository: files and templates per group and host (layering by name, host > group > tenant > shared, with a preview) | to-do | 2026-11-01 |

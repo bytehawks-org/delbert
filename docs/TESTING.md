@@ -221,7 +221,23 @@ Run on 2026-11-15: systemd 257 as PID 1 in a privileged `debian:13-slim` contain
 
 **What the run found.** The first attempt ended with `rollback requested but there is no last known good policy`: the agent read the issue time of the stored policy with the standard base64 alphabet, while a token is base64url without padding, so the last known good policy was never usable and a rollback could not happen on any host. Fixed (`delbert_wire::jws::token_issued_at`, with a test on real signed tokens). The unit tests had only exercised the remediation with a policy handed to it.
 
-Also seen, and left as it is: a `Type=simple` service that dies right after `systemctl start` is reported as started by systemd, so a `service: started` resource without `remediation.verify` shows "changed" at every cycle instead of a failure. Not run: an RPM host, `kill: after_timeout` on a service that will not stop, `stop` without rollback, a forced release.
+Also seen, and left as it is: a `Type=simple` service that dies right after `systemctl start` is reported as started by systemd, so a `service: started` resource without `remediation.verify` shows "changed" at every cycle instead of a failure. Not run: `kill: after_timeout` on a service that will not stop, `stop` without rollback (an RPM host and a forced release: next section).
+
+## The agent on an RPM host
+
+Run on 2026-12-07, in the same way as the Debian run above: systemd 257 as PID 1 in a privileged `almalinux/10-init` container (glibc 2.39), joined to the network of a compose stack (`compose.e2e.yaml`: PostgreSQL, NATS, Core). Fedora was the first choice, but its package mirrors were not reachable from the test environment; AlmaLinux 10 is the same RPM family. The package was a real `.rpm` built by nfpm 2.43 from `packaging/nfpm/agent.yaml` (the release binary, two versions for the upgrade). `demo.service` as in the Debian run: it exits 1 unless `/etc/demo.conf` says `mode=good`.
+
+| Step | Seen |
+|------|------|
+| `install-agent.sh --package delbert-agent-*.rpm --core-url ... --psk ...` | first attempt failed: `hostname: command not found` (minimal RHEL/AlmaLinux/Fedora images lack the `hostname` package); fixed with `uname -n`. Then: package installed, unit enabled and started, agent enrolled; key removed from `/etc/delbert/agent.env` (0600 root); `/var/lib/delbert` 0700 |
+| Policy v1: `package: procps-ng present`, `copy` of the configuration, `service: { name: demo, state: started, enabled: true }`, a restart handler with `remediation` | 4 resources, `demo` active and enabled, agent compliant; `package` works through `dnf`/`rpm` |
+| `systemctl disable --now demo` by hand | started and enabled again at the next cycle |
+| `rpm -U` of the newer package | service restarted by the upgrade (new PID), `agent.env` kept as it was (no `.rpmnew`) |
+| Policy v2 with `mode=bad`, `on_failure: rollback` | `RolledBack: demo: already stopped; re-applied the last known good policy v1 (3 resources changed); demo: started and verified`; configuration back to `mode=good`; the Core shows `remediation.state: rolled_back`, `failed_version: 2`, `running_version: 1`, `reason: demo stopped being active 1 s after it came up`; audit event `agent.policy.rolled_back` |
+| Manual fix on the host (the script accepts `mode=bad`), then `POST .../agents/alma-1/remediation/force {version: 2, note}` | `204`; audit `remediation.force`; the agent at the next notification: `the Core released v2: applying it again`, `applied policy v2 (4 resources, compliant: true)`; the Core shows `remediation: null`, `force_pending: false` |
+| `rpm -e delbert-agent` | service stopped and disabled, binary removed; identity, policies and state in `/var/lib/delbert` kept. `agent.env` is kept as `agent.env.rpmsave` (rpm renames a changed `config|noreplace` file on removal, where dpkg leaves it in place): rename it back before a reinstall |
+
+Not run: `kill: after_timeout`, `on_failure: stop`, SELinux in enforcing mode (a container has none of its own).
 
 ## The chart on K3s
 

@@ -10,7 +10,7 @@
 #   --ca-file FILE    the Delbert CA certificate (ca.pem)              [DELBERT_CA_FILE]
 #   --ca-sha256 HEX   or only its SHA-256 fingerprint: the agent fetches the certificate from
 #                     the Core and accepts it only if it matches       [DELBERT_CA_SHA256]
-#   --agent-id NAME   name of this host in Delbert (default: hostname) [DELBERT_AGENT_ID]
+#   --agent-id NAME   name of this host in Delbert (default: short host name, `uname -n`) [DELBERT_AGENT_ID]
 #   --psk KEY         one-time enrollment key                          [DELBERT_ENROLL_PSK]
 #   --version X.Y.Z   release to install (default: the latest)         [DELBERT_VERSION]
 #   --package FILE    install this .deb/.rpm instead of downloading one
@@ -24,7 +24,8 @@ REPO="${DELBERT_REPO:-bytehawks-org/delbert}"
 CORE_URL="${DELBERT_CORE_URL:-}"
 CA_FILE="${DELBERT_CA_FILE:-}"
 CA_SHA256="${DELBERT_CA_SHA256:-}"
-AGENT_ID="${DELBERT_AGENT_ID:-$(hostname -s 2>/dev/null || hostname)}"
+# `uname -n` rather than `hostname`: minimal images (AlmaLinux/RHEL 10, Fedora) lack the hostname package.
+AGENT_ID="${DELBERT_AGENT_ID:-$(uname -n | cut -d. -f1)}"
 PSK="${DELBERT_ENROLL_PSK:-}"
 VERSION="${DELBERT_VERSION:-}"
 PACKAGE=""
