@@ -57,6 +57,18 @@ Settings of the Core (environment or `[pki]`): `DELBERT_CA_CERT_FILE`/`DELBERT_C
 
 Do not retire a CA while server certificates (Core, NATS) are still issued by it, or while agents still hold certificates from it: they would lock themselves out. An agent that stays offline through steps 2-4 must be enrolled again. Verified live: announce (agent bundle 1 → 2 CAs), switch (agent certificate renewed from CA2 and reconnected, next policy applied), retire (bundle 2 → 1, next policy applied), and the refusal to retire the active CA.
 
+## Revocation
+
+Inside Delbert a certificate is only as good as the key on record: the NATS callout and every signed request compare the presented key with the agent's or proxy's current key (or, while a renewal is unconfirmed, the previous one). Deleting an agent or a proxy, or confirming a renewal, therefore revokes at once; with a NATS system account user (`NATS_SYSTEM_USER`) the open connections of the revoked identity are closed at the same moment, otherwise they end at session expiry.
+
+For verifiers outside Delbert the Core publishes the same decisions as a **certificate revocation list**: `GET /v1/pki/crl` (public, DER, `application/pkix-crl`) lists, signed by the current CA, the agent and proxy certificates it issued that were revoked by a deletion (`deleted`) or replaced by a confirmed renewal (`superseded`) and have not expired yet. `nextUpdate` is one hour after issue and the CRL number is the issue time. Use it where something else terminates mutual TLS with Delbert certificates, for instance `ssl_crl` in nginx or `crl-file` in HAProxy, refreshed at least hourly:
+
+```sh
+curl -sf --cacert ca.pem https://delbert.example.com:8443/v1/pki/crl -o /etc/nginx/delbert.crl
+```
+
+Certificates are recorded from migration `0029` on: those issued earlier are not on the list (they are still refused by the callout once revoked). After a CA rotation the list covers the certificates of the active CA only. NATS itself does not read CRLs; it relies on the callout.
+
 ## Proxy certificate
 
 The proxy renews its certificate before it expires (less than a third of the lifetime left, or `--renew-before-secs`, never within an hour of issuing; checked every `DELBERT_RENEW_CHECK_SECS`, default 3600) by sending a CSR with a **new key**, signed with the current key, to `POST /v1/proxies/{site}/renew`. The Core keeps the previous key valid until the new one is used (for the NATS callout and the signed requests). Because the proxy's NATS clients, HTTPS listener and the site's NATS server all use the certificate files, the proxy writes them atomically and then **stops cleanly**; run it under a supervisor that restarts it (systemd `Restart=always`, a container restart policy, a Kubernetes pod) and restart or reload the site's NATS server with it. The renewal response carries the Core's current CA bundle, so a CA rotation reaches proxies at their next renewal.

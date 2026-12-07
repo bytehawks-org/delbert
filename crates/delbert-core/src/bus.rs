@@ -264,7 +264,10 @@ pub(crate) async fn proven_at(state: &AppState, kind: &str, tenant: &str, agent:
     if authn::check(&current, kind, tenant, agent, body, proof, at).is_ok() {
         if previous.is_some() {
             let _ = sqlx::query("UPDATE agents SET previous_public_key = NULL WHERE public_key = $1 AND previous_public_key IS NOT NULL").bind(&current).execute(&state.pool).await;
-            // The renewal is confirmed: connections still made with the old certificate end now.
+            // The renewal is confirmed: the old certificate is revoked, its connections end now.
+            if let Err(e) = crate::crl::revoke(&state.pool, &crate::crl::agent_subject(tenant, agent), Some(&current)).await {
+                tracing::error!("CRL: cannot revoke the superseded certificate of {tenant}/{agent}: {e}");
+            }
             crate::bus_auth::revoke(state, format!("agent:{tenant}/{agent}"), Some(current.clone()));
         }
         return true;
@@ -296,6 +299,7 @@ pub(crate) async fn renew(state: &AppState, tenant: &str, agent: &str, payload: 
             .bind(&signed.public_key)
             .execute(&mut *tx)
             .await?;
+        crate::crl::record(&mut tx, state, &crate::crl::agent_subject(tenant, agent), &signed.cert_pem, &signed.public_key).await?;
         crate::audit::append(&mut tx, &crate::audit::NewEvent { tenant_id: Some(tid), actor: &format!("agent:{tenant}/{agent}"), action: "agent.renew", target: Some(agent), outcome: "ok", details: json!({ "cert_days": state.agent_cert_days }) }).await?;
         tx.commit().await?;
         Ok(())

@@ -23,7 +23,7 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Enrollment endpoints: per-address throttle and bounded audit of failed attempts (migration `0027`, [SECURITY-REVIEW.md](SECURITY-REVIEW.md) F-02) | complete | 2026-11-02 |
 | `X-Forwarded-For` trusted-hop count (`DELBERT_TRUST_FORWARDED_HOPS`) for the throttles and sessions (F-09) | complete | 2026-11-02 |
 | Nonce cache for signed agent proofs (F-05, `replay.rs`); enrollment key bound to an agent name (F-06, migration `0028`); dedicated audit signing key (F-04) | complete | 2026-11-02 |
-| Callout hardening: pinned NATS server nkey and `xkey` (F-07); a maintained YAML parser instead of `unsafe-libyaml`; `cargo deny` | to-do | 2026-11-02 |
+| Callout hardening: `xkey` and request checks done (F-07 mitigated; the server key cannot be pinned, NATS makes it afresh at every start); a maintained YAML parser instead of `unsafe-libyaml`; `cargo deny` | partial | 2026-12-07 |
 | YAML parsing DoS (quadratic in nesting) closed by `guard_yaml`; mutation tests of the policy parser, CSRs and certificates (F-10) | complete | 2026-11-02 |
 | Hostile input: NUL bytes answer 422 instead of 500 everywhere; artifact names, hashes and size limit tested (F-11) | complete | 2026-11-02 |
 | `web/openapi.json` and the generated client regenerated (audit anchors, `agent_name` on enrollment keys, verify fields); console views for anchors and name-bound keys | partial | 2026-11-02 |
@@ -52,10 +52,11 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Core API over HTTPS (axum-server/rustls) | complete | 2026-10-23 |
 | Onboarding: PSK + CSR enrollment, internal CA, mTLS to NATS, signed request/report proofs | complete | 2026-10-23 |
 | NATS per-agent subject permissions (auth callout) | complete | 2026-10-23 |
-| Auth callout hardening: xkey encryption of the callout messages, immediate disconnect on revocation | to-do | 2026-10-23 |
+| Auth callout hardening: xkey encryption of the callout messages, checked requests, immediate disconnect on revocation through the NATS system account (Core; a proxy's site NATS still waits for session expiry) | complete | 2026-12-07 |
 | Certificate renewal with key rotation, revocation effective at NATS (session expiry) | complete | 2026-10-23 |
 | Internal CA rotation with overlap | complete | 2026-10-24 |
-| CRL/OCSP for the HTTPS endpoints, intermediate CAs for Proxies | to-do | 2026-10-23 |
+| CRL of the Core (`GET /v1/pki/crl`: deleted and superseded agent and proxy certificates) | complete | 2026-12-07 |
+| OCSP, intermediate CAs for Proxies | to-do | 2026-12-07 |
 | Secrets: per-agent age encryption, write-only store, sealed at rest | complete | 2026-10-23 |
 | Secrets: rotation of the Core secrets key (reseal) | complete | 2026-10-24 |
 | Secrets: external KMS/Vault (superseded by the external key and secret providers rows below) | to-do | 2026-10-23 |

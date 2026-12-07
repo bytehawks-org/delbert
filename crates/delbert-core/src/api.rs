@@ -325,6 +325,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tenants/{tenant}/policies/{name}/versions/{version}/rollback", post(approval::rollback))
         .route("/v1/signing/keys", get(crate::signing::status))
         .route("/v1/pki/ca", get(crate::signing::ca_status))
+        .route("/v1/pki/crl", get(crate::crl::crl))
         .route("/v1/tenants/{tenant}/deliveries", get(crate::deliveries::list))
         .route("/v1/tenants/{tenant}/deliveries/{name}", get(crate::deliveries::get).put(crate::deliveries::put).delete(crate::deliveries::delete))
         .route("/v1/agent/{tenant}/{agent}/deliveries/{name}", get(crate::deliveries::fetch))
@@ -696,7 +697,8 @@ pub async fn delete_agent(State(st): State<AppState>, Authn(user): Authn, Path((
     if n == 0 {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "agent not found"));
     }
-    audit::append(&mut tx, &NewEvent { tenant_id: Some(tid), actor: &user.username, action: "agent.delete", target: Some(&agent), outcome: "ok", details: json!({}) }).await?;
+    let revoked = crate::crl::revoke(&mut *tx, &crate::crl::agent_subject(&tenant, &agent), None).await?;
+    audit::append(&mut tx, &NewEvent { tenant_id: Some(tid), actor: &user.username, action: "agent.delete", target: Some(&agent), outcome: "ok", details: json!({ "certificates_revoked": revoked }) }).await?;
     tx.commit().await?;
     crate::bus_auth::revoke(&st, format!("agent:{tenant}/{agent}"), None);
     if let (Some(bus), Some(site)) = (&st.bus, site) {

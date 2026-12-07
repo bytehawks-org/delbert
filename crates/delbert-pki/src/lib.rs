@@ -96,6 +96,23 @@ pub fn public_key_from_pem(pem: &str) -> Option<Vec<u8>> {
     Some(cert.public_key().subject_public_key.data.to_vec())
 }
 
+/// A revoked certificate, as a CRL lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Revoked {
+    /// Serial number, big-endian bytes as in the certificate.
+    pub serial: Vec<u8>,
+    /// When it was revoked (Unix seconds).
+    pub at: i64,
+}
+
+/// Serial number of a certificate (big-endian bytes as encoded in it).
+pub fn cert_serial(pem: &str) -> Result<Vec<u8>, PkiError> {
+    use x509_parser::prelude::*;
+    let der = der_of(pem)?;
+    let (_, cert) = X509Certificate::from_der(&der).map_err(|e| PkiError::Invalid(format!("unreadable certificate: {e}")))?;
+    Ok(cert.raw_serial().to_vec())
+}
+
 /// `(not_before, not_after)` of a certificate as Unix seconds.
 pub fn cert_validity(pem: &str) -> Result<(i64, i64), PkiError> {
     use x509_parser::prelude::*;

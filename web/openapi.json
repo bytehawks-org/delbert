@@ -1908,6 +1908,35 @@
         ]
       }
     },
+    "/v1/pki/crl": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "description": "Certificate revocation list of the current CA (DER, `application/pkix-crl`): agent and proxy certificates revoked by a deletion or superseded by a renewal, until they expire. Public, like `/v1/ca`.",
+        "operationId": "crl",
+        "responses": {
+          "200": {
+            "description": "DER CRL",
+            "content": {
+              "application/pkix-crl": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No CA configured"
+          }
+        }
+      }
+    },
     "/v1/proxies": {
       "get": {
         "tags": [

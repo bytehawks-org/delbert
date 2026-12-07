@@ -1,8 +1,8 @@
 //! The certificate authority behind a trait (docs/ABSTRACT.md §4).
 //!
-//! The Core issues three kinds of certificates and needs nothing else from a CA: agent
-//! certificates from a CSR, proxy certificates from a CSR, and (for the `delbert-pki` tool)
-//! certificates of infrastructure components. Everything is Ed25519 and path length 0: the CA
+//! The Core issues three kinds of certificates: agent certificates from a CSR, proxy
+//! certificates from a CSR, and (for the `delbert-pki` tool) certificates of infrastructure
+//! components; and it signs the certificate revocation list (CRL) of what it revoked. Everything is Ed25519 and path length 0: the CA
 //! never issues another CA.
 //!
 //! Backends:
@@ -17,7 +17,7 @@
 
 use std::sync::Arc;
 
-use crate::{Issued, PkiError, SignedCsr};
+use crate::{Issued, PkiError, Revoked, SignedCsr};
 
 /// What the Core needs from a certificate authority.
 pub trait CertificateAuthority: Send + Sync {
@@ -38,6 +38,10 @@ pub trait CertificateAuthority: Send + Sync {
     /// Sign a proxy's CSR. The certificate serves both ways: client authentication towards the Core
     /// (URI `urn:delbert:component:proxy:<site>`) and server authentication for the given DNS names.
     fn sign_proxy_csr(&self, csr_pem: &str, site: &str, dns_names: &[String], valid_days: i64) -> Result<SignedCsr, PkiError>;
+
+    /// A CRL (DER) listing `revoked`, signed by this CA. `number` must grow with every new list
+    /// (the Core uses the issue time); `valid_secs` is the distance to `nextUpdate`.
+    fn sign_crl(&self, revoked: &[Revoked], number: u64, valid_secs: i64) -> Result<Vec<u8>, PkiError>;
 }
 
 /// Backends this build knows, for messages and configuration checks.
@@ -116,6 +120,19 @@ pub mod conformance {
         broken[i] = if broken[i] == b'A' { b'B' } else { b'A' };
         assert!(ca.sign_csr(&String::from_utf8(broken).unwrap(), "x", "urn:x", 1).is_err(), "a CSR whose signature does not verify");
         assert!(ca.sign_csr("not a csr", "x", "urn:x", 1).is_err(), "garbage");
+
+        // --- revocation list -------------------------------------------------------------------
+        let serial = crate::cert_serial(&signed.cert_pem).unwrap();
+        let crl_der = ca.sign_crl(&[crate::Revoked { serial: serial.clone(), at: now - 10 }], 42, 3600).unwrap();
+        let (_, crl) = x509_parser::revocation_list::CertificateRevocationList::from_der(&crl_der).expect("a DER CRL");
+        assert_eq!(crl.issuer(), ca_cert.subject(), "issued by the CA");
+        crl.verify_signature(ca_cert.public_key()).expect("CRL signed by the CA");
+        assert_eq!(crl.crl_number().map(|n| n.to_string()), Some("42".into()), "CRL number");
+        let listed: Vec<Vec<u8>> = crl.iter_revoked_certificates().map(|r| r.raw_serial().to_vec()).collect();
+        assert_eq!(listed, vec![serial], "the revoked serial, nothing else");
+        let next = crl.next_update().expect("nextUpdate").timestamp();
+        assert!((next - now - 3600).abs() < 60, "nextUpdate");
+        assert!(ca.sign_crl(&[], 43, 3600).is_ok(), "an empty list is a valid CRL");
         let ecdsa = rcgen::KeyPair::generate().unwrap(); // ECDSA P-256
         let foreign = rcgen::CertificateParams::default().serialize_request(&ecdsa).unwrap().pem().unwrap();
         assert!(matches!(ca.sign_csr(&foreign, "x", "urn:x", 1), Err(PkiError::UnsupportedKey)), "only Ed25519 keys");

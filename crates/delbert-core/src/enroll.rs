@@ -293,6 +293,7 @@ pub async fn do_enroll(st: &AppState, req: EnrollRequest, proxy_id: Option<Uuid>
                 .await?;
         }
     }
+    crate::crl::record(&mut tx, st, &crate::crl::agent_subject(&tenant, &req.agent_name), &signed.cert_pem, &signed.public_key).await?;
     sqlx::query("UPDATE enrollment_keys SET uses = uses + 1 WHERE id = $1").bind(key_id).execute(&mut *tx).await?;
     audit::append(&mut tx, &NewEvent { tenant_id: Some(tid), actor: &format!("enrollment-key:{key_id}"), action: "agent.enroll", target: Some(&req.agent_name), outcome: "ok", details: json!({ "cert_days": days, "proxy": proxy_id.map(|p| p.to_string()) }) }).await?;
     tx.commit().await?;

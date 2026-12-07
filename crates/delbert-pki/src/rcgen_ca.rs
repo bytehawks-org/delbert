@@ -6,7 +6,7 @@ use rcgen::{
 };
 use time::{Duration, OffsetDateTime};
 
-use crate::{CertificateAuthority, Issued, PkiError, SignedCsr};
+use crate::{CertificateAuthority, Issued, PkiError, Revoked, SignedCsr};
 
 /// A CA that only issues leaf certificates (path length 0), kept as PEM.
 pub struct RcgenCa {
@@ -97,6 +97,28 @@ impl CertificateAuthority for RcgenCa {
         let cert = params.signed_by(&csr.public_key, &self.issuer()?)?;
         Ok(SignedCsr { cert_pem: cert.pem(), public_key: csr.public_key.der_bytes().to_vec() })
     }
+
+    fn sign_crl(&self, revoked: &[Revoked], number: u64, valid_secs: i64) -> Result<Vec<u8>, PkiError> {
+        use rcgen::{CertificateRevocationListParams, KeyIdMethod, RevocationReason, RevokedCertParams, SerialNumber};
+        let now = OffsetDateTime::now_utc();
+        let params = CertificateRevocationListParams {
+            this_update: now,
+            next_update: now + Duration::seconds(valid_secs.max(60)),
+            crl_number: SerialNumber::from(number.to_be_bytes().to_vec()),
+            issuing_distribution_point: None,
+            revoked_certs: revoked
+                .iter()
+                .map(|r| RevokedCertParams {
+                    serial_number: SerialNumber::from(r.serial.clone()),
+                    revocation_time: OffsetDateTime::from_unix_timestamp(r.at).unwrap_or(now),
+                    reason_code: Some(RevocationReason::CessationOfOperation),
+                    invalidity_date: None,
+                })
+                .collect(),
+            key_identifier_method: KeyIdMethod::Sha256,
+        };
+        Ok(params.signed_by(&self.issuer()?)?.der().to_vec())
+    }
 }
 
 fn client_params(common_name: &str, uri: &str, valid_days: i64) -> Result<CertificateParams, PkiError> {
@@ -147,6 +169,9 @@ mod tests {
         }
         fn sign_proxy_csr(&self, csr: &str, site: &str, dns: &[String], days: i64) -> Result<SignedCsr, PkiError> {
             self.0.sign_proxy_csr(csr, site, dns, days)
+        }
+        fn sign_crl(&self, revoked: &[Revoked], number: u64, valid_secs: i64) -> Result<Vec<u8>, PkiError> {
+            self.0.sign_crl(revoked, number, valid_secs)
         }
     }
 

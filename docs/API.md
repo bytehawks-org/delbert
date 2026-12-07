@@ -1,6 +1,6 @@
 # Delbert - Core API
 
-JSON over HTTP, served by `delbert-core` (Axum). Interactive documentation: `/swagger-ui` and `/openapi.json` (generated with utoipa; disable with `DELBERT_API_DOCS=false`). Everything except `/healthz`, `GET /v1/ca`, `POST /v1/auth/login` and the documentation requires `Authorization: Bearer <session token>` and the permission listed below. Agents do not use this API: they talk to the Core over NATS ([ABSTRACT.md](ABSTRACT.md) §2).
+JSON over HTTP, served by `delbert-core` (Axum). Interactive documentation: `/swagger-ui` and `/openapi.json` (generated with utoipa; disable with `DELBERT_API_DOCS=false`). Everything except `/healthz`, `GET /v1/ca`, `GET /v1/pki/crl`, `POST /v1/auth/login` and the documentation requires `Authorization: Bearer <session token>` and the permission listed below. Agents do not use this API: they talk to the Core over NATS ([ABSTRACT.md](ABSTRACT.md) §2).
 
 ## Policy dry run
 
@@ -124,6 +124,7 @@ Policies, artifacts and tenant settings can come from a repository instead of th
 | `POST /v1/content/sources/{name}/sync` | `content:sync` | Sync now: `{revision, status (unchanged/applied/rejected/failed), changes[] with diffs, errors}` |
 | `GET .../{name}/snapshots`, `GET .../snapshots/{id}` | `content:read` | History: every applied/rejected snapshot with its changes and diffs |
 | `GET /v1/signing/keys` | `keys:read` (global) | Active / published / retiring signing keys and which agents know each |
+| `GET /v1/pki/crl` | public | Certificate revocation list of the current CA (DER): agent and proxy certificates revoked by a deletion or superseded by a renewal ([ROTATION.md](ROTATION.md) "Revocation") |
 | `GET /v1/pki/ca` | `keys:read` (global) | CA rotation: active, announced and retiring CAs; agents trusting each and certificates issued by each |
 | `GET /v1/secrets/key`, `POST /v1/secrets/reseal` | `keys:read` / `keys:write` (global) | Secrets-key status and re-sealing of every sealed value |
 | `POST /v1/proxies/{site}/renew` | the proxy's proof | Proxy certificate renewal with a new key |

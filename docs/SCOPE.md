@@ -13,7 +13,7 @@ Derived from [ABSTRACT.md](ABSTRACT.md). Section numbers refer to it.
 | Container engines | Docker and Podman containers, volumes, networks | §5 |
 | Kubernetes | Host agent on nodes + in-cluster Operator (CRDs, kube-rs) | §5 |
 | Message bus | NATS JetStream only (mTLS, per-tenant accounts, leaf nodes for Proxies) | §2 |
-| PKI | Internal CA (rcgen, Ed25519, leaf-only); PSK + CSR onboarding, mTLS; renewal with key rotation done, CRL/OCSP still to do | §3, §4 |
+| PKI | Internal CA (rcgen, Ed25519, leaf-only); PSK + CSR onboarding, mTLS; renewal with key rotation and a CRL done, OCSP still to do | §3, §4 |
 | Audit | Append-only hash-chained trail, retention, SIEM export, NIS2 reports | §6 |
 | Web UI | Next.js + Tailwind admin dashboard, EN + IT | §7 |
 | Auth | Local users, OIDC/SAML SSO, AD/LDAP, MFA | CLAUDE.md |

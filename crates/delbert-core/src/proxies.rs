@@ -65,7 +65,10 @@ async fn proxy_proven(state: &AppState, site: &str, kind: &str, body: &Value, pr
     if authn::check(&key, kind, "proxy", site, body, proof, now()).is_ok() {
         if previous.is_some() {
             let _ = sqlx::query("UPDATE proxies SET previous_public_key = NULL WHERE id = $1").bind(id).execute(&state.pool).await;
-            // The renewal is confirmed: connections still made with the old certificate end now.
+            // The renewal is confirmed: the old certificate is revoked, its connections end now.
+            if let Err(e) = crate::crl::revoke(&state.pool, &format!("proxy:{site}"), Some(&key)).await {
+                tracing::error!("CRL: cannot revoke the superseded certificate of proxy {site}: {e}");
+            }
             crate::bus_auth::revoke(state, format!("proxy:{site}"), Some(key.clone()));
         }
     } else {
@@ -173,7 +176,8 @@ pub async fn delete_proxy(State(st): State<AppState>, Authn(user): Authn, Path(n
     if n == 0 {
         return Err(ApiError(StatusCode::NOT_FOUND, "proxy not found".into()));
     }
-    audit::append(&mut tx, &NewEvent { tenant_id: None, actor: &user.username, action: "proxy.delete", target: Some(&name), outcome: "ok", details: json!({}) }).await?;
+    let revoked = crate::crl::revoke(&mut *tx, &format!("proxy:{name}"), None).await?;
+    audit::append(&mut tx, &NewEvent { tenant_id: None, actor: &user.username, action: "proxy.delete", target: Some(&name), outcome: "ok", details: json!({ "certificates_revoked": revoked }) }).await?;
     tx.commit().await?;
     crate::bus_auth::revoke(&st, format!("proxy:{name}"), None);
     Ok(StatusCode::NO_CONTENT)
@@ -218,6 +222,7 @@ pub async fn enroll_proxy(State(st): State<AppState>, crate::auth::ClientIp(ip):
     };
     let signed = ca.sign_proxy_csr(&req.csr_pem, &req.name, &dns_names, st.agent_cert_days).map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("invalid CSR: {e}")))?;
     sqlx::query("UPDATE proxies SET public_key = $2, enrolled_at = now(), enroll_secret_hash = NULL, enroll_expires_at = NULL WHERE id = $1").bind(id).bind(&signed.public_key).execute(&mut *tx).await?;
+    crate::crl::record(&mut tx, &st, &format!("proxy:{}", req.name), &signed.cert_pem, &signed.public_key).await?;
     audit::append(&mut tx, &NewEvent { tenant_id: None, actor: &format!("proxy-enrollment:{}", req.name), action: "proxy.enroll", target: Some(&req.name), outcome: "ok", details: json!({}) }).await?;
     tx.commit().await?;
     let signing_keys = st.signer.iter().map(|s| format!("{} {}", s.kid(), s.public_key_b64())).collect();
@@ -248,6 +253,7 @@ pub async fn renew_proxy(State(st): State<AppState>, Path(site): Path<String>, h
     let signed = ca.sign_proxy_csr(csr, &site, &dns_names, st.agent_cert_days).map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("invalid CSR: {e}")))?;
     let mut tx = st.pool.begin().await?;
     sqlx::query("UPDATE proxies SET previous_public_key = public_key, public_key = $2 WHERE id = $1").bind(id).bind(&signed.public_key).execute(&mut *tx).await?;
+    crate::crl::record(&mut tx, &st, &format!("proxy:{site}"), &signed.cert_pem, &signed.public_key).await?;
     audit::append(&mut tx, &NewEvent { tenant_id: None, actor: &format!("proxy:{site}"), action: "proxy.renew", target: Some(&site), outcome: "ok", details: json!({}) }).await?;
     tx.commit().await?;
     Ok(Json(ProxyRenewResponse { cert_pem: signed.cert_pem, ca_pem: st.ca_bundle().unwrap_or_default() }))
