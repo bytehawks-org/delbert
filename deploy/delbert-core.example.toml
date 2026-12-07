@@ -53,6 +53,13 @@ approval_default = false          # true: new tenants require policy approval
 # anchor_file = "/var/lib/delbert/audit-anchors.ndjson"
 # Former signing keys kept only to verify the anchors they signed: "kid=publickey,kid=publickey"
 # anchor_keys = ""
+# Export to a SIEM (docs/install.md "Audit export and retention"): syslog over TLS or HTTPS NDJSON.
+# siem_url = "syslog+tls://siem.example.com:6514"
+# siem_url = "https://siem.example.com/ingest"
+# siem_token_file = "/etc/delbert/siem.token"
+# siem_ca_file = "/etc/delbert/siem-ca.pem"
+# Remove events older than this many days (at least 30), up to an exported, signed anchor.
+# retention_days = 365
 
 [auth]
 mfa_required = "admins"           # none | admins | all

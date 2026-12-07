@@ -281,7 +281,30 @@ async fn main() -> anyhow::Result<()> {
         ca_remove: ca_rotation.retire.clone(),
         renew_issued_before: ca_rotation.renew_issued_before,
     });
-    let state = AppState { pool, revoker, signer, trust, ca_rotation, published_keys, audit_keys, audit_signer, audit_anchor_file: var("DELBERT_AUDIT_ANCHOR_FILE").map(Into::into), ttl_secs, strategies: Arc::new(strategies), bus, docs: var("DELBERT_API_DOCS").as_deref() != Some("false"), secrets_key, pki, agent_cert_days, public_nats_url: var("DELBERT_PUBLIC_NATS_URL"), approval_default: var("DELBERT_APPROVAL_DEFAULT").as_deref() == Some("true"), blobs, content: delbert_core::api::ContentConfig {
+    // Audit export to a SIEM and retention (siem.rs).
+    let siem = match var("DELBERT_SIEM_URL") {
+        Some(url) => {
+            let token = match (var("DELBERT_SIEM_TOKEN"), var("DELBERT_SIEM_TOKEN_FILE")) {
+                (Some(t), _) => Some(t),
+                (None, Some(f)) => Some(std::fs::read_to_string(&f).with_context(|| format!("reading {f}"))?.trim().to_owned()),
+                (None, None) => None,
+            };
+            let batch = var("DELBERT_SIEM_BATCH").map(|v| v.parse()).transpose().context("DELBERT_SIEM_BATCH")?.unwrap_or(500i64);
+            let secs = var("DELBERT_SIEM_SECS").map(|v| v.parse()).transpose().context("DELBERT_SIEM_SECS")?.unwrap_or(30u64);
+            anyhow::ensure!(secs >= 1, "DELBERT_SIEM_SECS must be at least 1");
+            Some(delbert_core::siem::Siem::new(&url, token, var("DELBERT_SIEM_CA_FILE").as_deref(), batch, std::time::Duration::from_secs(secs)).context("DELBERT_SIEM_URL")?)
+        }
+        None => None,
+    };
+    let retention_days = var("DELBERT_AUDIT_RETENTION_DAYS").map(|v| v.parse::<i32>()).transpose().context("DELBERT_AUDIT_RETENTION_DAYS")?.filter(|d| *d != 0);
+    if let Some(d) = retention_days {
+        anyhow::ensure!(d >= 30, "DELBERT_AUDIT_RETENTION_DAYS must be 0 (keep forever) or at least 30");
+        if siem.is_none() {
+            tracing::warn!("audit retention without DELBERT_SIEM_URL: events older than {d} days are removed without an export (keep the NDJSON exports and anchors elsewhere)");
+        }
+    }
+    let audit_export = delbert_core::api::AuditExport { sink: siem.as_ref().map(|s| if matches!(s.sink, delbert_core::siem::Sink::Syslog { .. }) { "syslog".into() } else { "http".into() }), retention_days };
+    let state = AppState { pool, revoker, signer, trust, ca_rotation, published_keys, audit_keys, audit_signer, audit_anchor_file: var("DELBERT_AUDIT_ANCHOR_FILE").map(Into::into), audit_export, ttl_secs, strategies: Arc::new(strategies), bus, docs: var("DELBERT_API_DOCS").as_deref() != Some("false"), secrets_key, pki, agent_cert_days, public_nats_url: var("DELBERT_PUBLIC_NATS_URL"), approval_default: var("DELBERT_APPROVAL_DEFAULT").as_deref() == Some("true"), blobs, content: delbert_core::api::ContentConfig {
         dir: var("DELBERT_CONTENT_DIR").unwrap_or_else(|| "./data/content".into()).into(),
         allow_tenant_git: var("DELBERT_CONTENT_ALLOW_TENANT_GIT").as_deref() == Some("true"),
         allow_file: var("DELBERT_CONTENT_ALLOW_FILE").as_deref() == Some("true"),
@@ -316,6 +339,12 @@ async fn main() -> anyhow::Result<()> {
         let every = var("DELBERT_AUDIT_ANCHOR_SECS").map(|v| v.parse()).transpose().context("DELBERT_AUDIT_ANCHOR_SECS")?.unwrap_or(3600u64);
         anyhow::ensure!(every >= 10, "DELBERT_AUDIT_ANCHOR_SECS must be at least 10");
         tokio::spawn(delbert_core::audit::anchor_loop(state.pool.clone(), signer, std::time::Duration::from_secs(every), state.audit_anchor_file.clone()));
+    }
+    if let Some(siem) = siem.clone() {
+        tokio::spawn(delbert_core::siem::export_loop(state.pool.clone(), siem));
+    }
+    if let Some(days) = retention_days {
+        tokio::spawn(delbert_core::siem::retention_loop(state.pool.clone(), days, siem.is_some()));
     }
     if state.bus.is_some() {
         tokio::spawn(delbert_core::bus::serve(state.clone()));

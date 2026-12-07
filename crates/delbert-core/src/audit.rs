@@ -65,12 +65,17 @@ fn event_hash(
 
 /// Append an event; returns its sequence number.
 pub async fn append(tx: &mut Transaction<'_, Postgres>, ev: &NewEvent<'_>) -> Result<i64, AuditError> {
+    append_at(tx, ev, Utc::now()).await
+}
+
+/// `append` with a given time (tests of retention need old events).
+pub(crate) async fn append_at(tx: &mut Transaction<'_, Postgres>, ev: &NewEvent<'_>, now: DateTime<Utc>) -> Result<i64, AuditError> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(LOCK_KEY).execute(&mut **tx).await?;
     let prev: Option<Vec<u8>> =
         sqlx::query_scalar("SELECT hash FROM audit_events ORDER BY seq DESC LIMIT 1").fetch_optional(&mut **tx).await?;
 
     // PostgreSQL stores microseconds: hash exactly what will be stored.
-    let micros = Utc::now().timestamp_micros();
+    let micros = now.timestamp_micros();
     let at = DateTime::from_timestamp_micros(micros).expect("valid timestamp");
     let hash = event_hash(prev.as_deref(), at, ev.tenant_id, ev.actor, ev.action, ev.target, ev.outcome, &ev.details)?;
 
@@ -118,6 +123,15 @@ pub struct Verification {
     /// Id of the first anchor that does not match: a bad signature, a missing or different
     /// event at its position (truncation, rewrite) or a different event count.
     pub first_bad_anchor: Option<i64>,
+    /// Events removed by retention (they precede the chain checked here, which starts from the
+    /// signed anchor they ended at).
+    pub pruned: u64,
+}
+
+/// Where the retained chain starts: `(seq, hash, events)` of the last event removed by retention
+/// (`(0, None, 0)` while nothing was removed).
+pub async fn checkpoint(pool: &PgPool) -> Result<(i64, Option<Vec<u8>>, i64), AuditError> {
+    Ok(sqlx::query_as("SELECT seq, hash, events FROM audit_checkpoint").fetch_one(pool).await?)
 }
 
 use delbert_wire::anchor::DOMAIN as ANCHOR_DOMAIN;
@@ -253,15 +267,24 @@ pub async fn anchors(pool: &PgPool, limit: i64) -> Result<Vec<Anchor>, AuditErro
 
 /// Every anchor must be validly signed and still describe the chain: the event at its
 /// position has the anchored hash and exactly `events` events precede and include it.
-async fn check_anchors(pool: &PgPool, keys: &delbert_wire::Verifier) -> Result<(u64, Option<i64>), AuditError> {
+/// Anchors of events removed by retention keep only their signature check; the one retention
+/// stopped at must match the checkpoint.
+async fn check_anchors(pool: &PgPool, keys: &delbert_wire::Verifier, cp: &(i64, Option<Vec<u8>>, i64)) -> Result<(u64, Option<i64>), AuditError> {
     let rows: Vec<AnchorRow> = sqlx::query_as("SELECT id, created_at, seq, hash, events, kid, signature FROM audit_anchors ORDER BY id").fetch_all(pool).await?;
     let mut checked = 0;
     for a in rows {
         let doc = anchor_document(a.seq, &a.hash, a.events, a.created_at, &a.kid)?;
         let signed = keys.verify_detached(&a.kid, ANCHOR_DOMAIN, &doc, &a.signature);
-        let matches: Option<(Vec<u8>, i64)> =
-            sqlx::query_as("SELECT hash, (SELECT count(*) FROM audit_events WHERE seq <= $1) FROM audit_events WHERE seq = $1").bind(a.seq).fetch_optional(pool).await?;
-        if !signed || matches != Some((a.hash.clone(), a.events)) {
+        let consistent = if a.seq < cp.0 {
+            true
+        } else if a.seq == cp.0 {
+            cp.1.as_deref() == Some(a.hash.as_slice()) && cp.2 == a.events
+        } else {
+            let matches: Option<(Vec<u8>, i64)> =
+                sqlx::query_as("SELECT hash, (SELECT count(*) FROM audit_events WHERE seq <= $1) FROM audit_events WHERE seq = $1").bind(a.seq).fetch_optional(pool).await?;
+            matches == Some((a.hash.clone(), a.events - cp.2))
+        };
+        if !signed || !consistent {
             return Ok((checked, Some(a.id)));
         }
         checked += 1;
@@ -272,13 +295,15 @@ async fn check_anchors(pool: &PgPool, keys: &delbert_wire::Verifier) -> Result<(
 /// Recompute the whole chain and report the first inconsistency, then check the signed
 /// anchors against it (`keys` holds the public keys the anchors may be signed with).
 pub async fn verify(pool: &PgPool, keys: &delbert_wire::Verifier) -> Result<Verification, AuditError> {
-    let (events, first_bad) = verify_chain(pool).await?;
-    let (anchors, first_bad_anchor) = check_anchors(pool, keys).await?;
-    Ok(Verification { events, first_bad, anchors, first_bad_anchor })
+    let cp = checkpoint(pool).await?;
+    let (events, first_bad) = verify_chain(pool, &cp).await?;
+    let (anchors, first_bad_anchor) = check_anchors(pool, keys, &cp).await?;
+    Ok(Verification { events, first_bad, anchors, first_bad_anchor, pruned: cp.2 as u64 })
 }
 
-async fn verify_chain(pool: &PgPool) -> Result<(u64, Option<i64>), AuditError> {
-    let (mut events, mut last_seq, mut expected_prev): (u64, i64, Option<Vec<u8>>) = (0, 0, None);
+async fn verify_chain(pool: &PgPool, cp: &(i64, Option<Vec<u8>>, i64)) -> Result<(u64, Option<i64>), AuditError> {
+    // After retention the chain continues from the hash of the last removed event.
+    let (mut events, mut last_seq, mut expected_prev): (u64, i64, Option<Vec<u8>>) = (0, cp.0, cp.1.clone());
     loop {
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT seq, occurred_at, tenant_id, actor, action, target, outcome, details, prev_hash, hash \
@@ -321,11 +346,11 @@ mod tests {
 
     #[sqlx::test]
     async fn chain_verifies_and_detects_tampering(pool: PgPool) {
-        assert_eq!(verify(&pool, &none()).await.unwrap(), Verification { events: 0, first_bad: None, anchors: 0, first_bad_anchor: None });
+        assert_eq!(verify(&pool, &none()).await.unwrap(), Verification { events: 0, first_bad: None, anchors: 0, first_bad_anchor: None, pruned: 0 });
         for a in ["a", "b", "c"] {
             add(&pool, a).await;
         }
-        assert_eq!(verify(&pool, &none()).await.unwrap(), Verification { events: 3, first_bad: None, anchors: 0, first_bad_anchor: None });
+        assert_eq!(verify(&pool, &none()).await.unwrap(), Verification { events: 3, first_bad: None, anchors: 0, first_bad_anchor: None, pruned: 0 });
 
         // The append-only triggers block normal tampering...
         assert!(sqlx::query("UPDATE audit_events SET actor = 'evil' WHERE seq = 2").execute(&pool).await.is_err());
@@ -349,6 +374,6 @@ mod tests {
         for t in tasks {
             t.await.unwrap();
         }
-        assert_eq!(verify(&pool, &none()).await.unwrap(), Verification { events: 8, first_bad: None, anchors: 0, first_bad_anchor: None });
+        assert_eq!(verify(&pool, &none()).await.unwrap(), Verification { events: 8, first_bad: None, anchors: 0, first_bad_anchor: None, pruned: 0 });
     }
 }

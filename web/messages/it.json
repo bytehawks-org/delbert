@@ -226,7 +226,19 @@
     "detailsCol": "Dettagli",
     "show": "Mostra",
     "none": "Nessun evento corrisponde.",
-    "older": "Eventi precedenti"
+    "older": "Eventi precedenti",
+    "export": "Export e retention",
+    "sink": "Sink SIEM",
+    "noSink": "nessuno configurato",
+    "exported": "Esportati",
+    "lag": "{count} in ritardo",
+    "upToDate": "allineato",
+    "lastError": "Ultimo errore",
+    "retention": "Retention",
+    "retentionDays": "{days} giorni, fino a un anchor firmato già esportato",
+    "keepForever": "conservati per sempre",
+    "pruned": "Rimossi",
+    "prunedEvents": "{count} eventi, fino a #{seq}"
   },
   "editor": {
     "newTitle": "Nuova policy",

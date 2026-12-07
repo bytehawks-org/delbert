@@ -18,6 +18,7 @@ pub mod proxies;
 pub mod totp;
 pub mod variables;
 pub mod secrets;
+pub mod siem;
 pub mod signing;
 pub mod stream;
 pub mod sso;

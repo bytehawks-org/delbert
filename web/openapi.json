@@ -491,6 +491,35 @@
         ]
       }
     },
+    "/v1/audit/siem": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "description": "Requires global `audit:verify`.",
+        "operationId": "export_status",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportStatus"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/audit/verify": {
       "get": {
         "tags": [
@@ -6837,6 +6866,79 @@
           }
         }
       },
+      "ExportStatus": {
+        "type": "object",
+        "description": "State of export and retention, for administrators.",
+        "required": [
+          "exported_through",
+          "head",
+          "lag",
+          "pruned",
+          "pruned_through"
+        ],
+        "properties": {
+          "exported_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "exported_through": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sequence number of the last event the sink accepted."
+          },
+          "head": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Newest event of the trail."
+          },
+          "lag": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Events not yet exported."
+          },
+          "last_attempt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pruned": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Events removed by retention, and the sequence number they ended at."
+          },
+          "pruned_through": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "retention_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Retention in days; absent: events are kept forever."
+          },
+          "sink": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`syslog`, `http`, or absent when no sink is configured."
+          }
+        }
+      },
       "FileChange": {
         "type": "object",
         "description": "One file of a change set: new content (text, or base64 for binary) or a deletion.",
@@ -8662,7 +8764,8 @@
         "type": "object",
         "required": [
           "events",
-          "anchors"
+          "anchors",
+          "pruned"
         ],
         "properties": {
           "anchors": {
@@ -8691,6 +8794,12 @@
             ],
             "format": "int64",
             "description": "Id of the first anchor that does not match: a bad signature, a missing or different\nevent at its position (truncation, rewrite) or a different event count."
+          },
+          "pruned": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Events removed by retention (they precede the chain checked here, which starts from the\nsigned anchor they ended at).",
+            "minimum": 0
           }
         }
       },

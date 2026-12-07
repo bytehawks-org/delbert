@@ -39,11 +39,14 @@ pub struct Anchor {
 /// and (with an export) each one matches the hash of the event at its sequence number.
 pub fn check(keys: &Verifier, anchors_ndjson: &str, export_ndjson: Option<&str>) -> (usize, Vec<String>) {
     let mut problems = Vec::new();
-    let hashes: Option<HashMap<i64, String>> = export_ndjson.map(|text| {
-        text.lines()
-            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-            .filter_map(|e| Some((e["seq"].as_i64()?, e["hash"].as_str()?.to_owned())))
-            .collect()
+    let events: Option<Vec<serde_json::Value>> = export_ndjson.map(|text| text.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).collect());
+    let hashes: Option<HashMap<i64, String>> =
+        events.as_ref().map(|ev| ev.iter().filter_map(|e| Some((e["seq"].as_i64()?, e["hash"].as_str()?.to_owned()))).collect());
+    // After retention the export starts later: its first event links (prev_hash) to the anchor
+    // retention stopped at; anchors before that keep only their signature check.
+    let start: Option<(i64, String)> = events.as_ref().and_then(|ev| {
+        let first = ev.iter().filter(|e| e["seq"].as_i64().is_some()).min_by_key(|e| e["seq"].as_i64())?;
+        Some((first["seq"].as_i64()?, first["prev_hash"].as_str()?.to_owned()))
     });
     let (mut checked, mut last): (usize, Option<(i64, i64)>) = (0, None);
     for (n, line) in anchors_ndjson.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
@@ -61,6 +64,17 @@ pub fn check(keys: &Verifier, anchors_ndjson: &str, export_ndjson: Option<&str>)
             problems.push(format!("anchor {} (line {line_no}): goes back in the chain", a.id));
         }
         last = Some((a.seq, a.events));
+        if let Some((first, prev)) = &start {
+            if a.seq == first - 1 {
+                if *prev != a.hash {
+                    problems.push(format!("anchor {}: the audit export does not continue from it (seq {})", a.id, a.seq));
+                }
+                continue;
+            }
+            if a.seq < first - 1 {
+                continue;
+            }
+        }
         if let Some(hashes) = &hashes {
             match hashes.get(&a.seq) {
                 Some(h) if *h == a.hash => {}
@@ -97,6 +111,11 @@ mod tests {
         let export = "{\"seq\":2,\"hash\":\"aa\"}\n{\"seq\":5,\"hash\":\"bb\"}\n";
         assert_eq!(check(&keys(&s), &anchors, Some(export)), (2, vec![]));
         assert_eq!(check(&keys(&s), &anchors, None), (2, vec![]));
+        // After retention up to anchor 1, the export starts right after it.
+        let pruned = "{\"seq\":3,\"hash\":\"cc\",\"prev_hash\":\"aa\"}\n{\"seq\":5,\"hash\":\"bb\"}\n";
+        assert_eq!(check(&keys(&s), &anchors, Some(pruned)), (2, vec![]));
+        let cut = "{\"seq\":3,\"hash\":\"cc\",\"prev_hash\":\"zz\"}\n{\"seq\":5,\"hash\":\"bb\"}\n";
+        assert_eq!(check(&keys(&s), &anchors, Some(cut)).1.len(), 1, "not continuing from the anchor");
 
         // Truncated export, different event, wrong key, reordered anchors, forged field.
         assert_eq!(check(&keys(&s), &anchors, Some("{\"seq\":2,\"hash\":\"aa\"}\n")).1.len(), 1);

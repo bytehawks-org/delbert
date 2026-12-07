@@ -134,6 +134,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/audit/siem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Requires global `audit:verify`. */
+        get: operations["export_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit/verify": {
         parameters: {
             query?: never;
@@ -2075,6 +2092,46 @@ export interface components {
             /** @description Also set the session cookie and return a CSRF token. */
             cookie?: boolean;
         };
+        /** @description State of export and retention, for administrators. */
+        ExportStatus: {
+            /**
+             * Format: int64
+             * @description Unix seconds.
+             */
+            exported_at?: number | null;
+            /**
+             * Format: int64
+             * @description Sequence number of the last event the sink accepted.
+             */
+            exported_through: number;
+            /**
+             * Format: int64
+             * @description Newest event of the trail.
+             */
+            head: number;
+            /**
+             * Format: int64
+             * @description Events not yet exported.
+             */
+            lag: number;
+            /** Format: int64 */
+            last_attempt?: number | null;
+            last_error?: string | null;
+            /**
+             * Format: int64
+             * @description Events removed by retention, and the sequence number they ended at.
+             */
+            pruned: number;
+            /** Format: int64 */
+            pruned_through: number;
+            /**
+             * Format: int32
+             * @description Retention in days; absent: events are kept forever.
+             */
+            retention_days?: number | null;
+            /** @description `syslog`, `http`, or absent when no sink is configured. */
+            sink?: string | null;
+        };
         /** @description One file of a change set: new content (text, or base64 for binary) or a deletion. */
         FileChange: {
             content?: string | null;
@@ -2655,6 +2712,12 @@ export interface components {
              *     event at its position (truncation, rewrite) or a different event count.
              */
             first_bad_anchor?: number | null;
+            /**
+             * Format: int64
+             * @description Events removed by retention (they precede the chain checked here, which starts from the
+             *     signed anchor they ended at).
+             */
+            pruned: number;
         };
         VersionDetail: components["schemas"]["VersionOut"] & {
             /** @description The tenant requires approval before a version goes live (readable by anyone who can read the policy). */
@@ -2965,6 +3028,31 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    export_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportStatus"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -43,6 +43,7 @@ export default async function Audit({ searchParams }: { searchParams: Promise<Se
   const page = unwrap(await api.GET("/v1/audit", { params: { query } }));
   if (!page) return <Notice>{t("denied")}</Notice>;
   const chain = unwrap(await api.GET("/v1/audit/verify"));
+  const exp = unwrap(await api.GET("/v1/audit/siem"));
 
   // Keep the filters when paging.
   const keep = new URLSearchParams(Object.entries(q).filter(([k, v]) => k !== "before" && v) as [string, string][]);
@@ -62,6 +63,36 @@ export default async function Audit({ searchParams }: { searchParams: Promise<Se
               <Badge tone="bad">{t("chainBroken")}</Badge> <span className="ml-2">{t("chainFirstBad", { seq: chain.first_bad })}</span>
             </p>
           )}
+        </Card>
+      )}
+      {exp && (
+        <Card id="export" title={t("export")}>
+          <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+            <dt className="text-muted">{t("sink")}</dt>
+            <dd>{exp.sink ?? t("noSink")}</dd>
+            {exp.sink && (
+              <>
+                <dt className="text-muted">{t("exported")}</dt>
+                <dd>
+                  #{exp.exported_through} / #{exp.head} {exp.lag > 0 ? <Badge tone="bad">{t("lag", { count: exp.lag })}</Badge> : <Badge tone="ok">{t("upToDate")}</Badge>}
+                </dd>
+              </>
+            )}
+            {exp.last_error && (
+              <>
+                <dt className="text-muted">{t("lastError")}</dt>
+                <dd className="text-danger">{exp.last_error}</dd>
+              </>
+            )}
+            <dt className="text-muted">{t("retention")}</dt>
+            <dd>{exp.retention_days ? t("retentionDays", { days: exp.retention_days }) : t("keepForever")}</dd>
+            {exp.pruned > 0 && (
+              <>
+                <dt className="text-muted">{t("pruned")}</dt>
+                <dd>{t("prunedEvents", { count: exp.pruned, seq: exp.pruned_through })}</dd>
+              </>
+            )}
+          </dl>
         </Card>
       )}
       <form method="get" className="flex flex-wrap items-end gap-3 text-sm" aria-label={t("filters")}>

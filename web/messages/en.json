@@ -226,7 +226,19 @@
     "detailsCol": "Details",
     "show": "Show",
     "none": "No events match.",
-    "older": "Older events"
+    "older": "Older events",
+    "export": "Export and retention",
+    "sink": "SIEM sink",
+    "noSink": "none configured",
+    "exported": "Exported",
+    "lag": "{count} behind",
+    "upToDate": "up to date",
+    "lastError": "Last error",
+    "retention": "Retention",
+    "retentionDays": "{days} days, up to an exported signed anchor",
+    "keepForever": "kept forever",
+    "pruned": "Removed",
+    "prunedEvents": "{count} events, through #{seq}"
   },
   "editor": {
     "newTitle": "New policy",

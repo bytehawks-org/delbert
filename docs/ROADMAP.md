@@ -18,7 +18,7 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Core: paging of policies, policy versions and content snapshots; the console follows `X-Next-After` instead of relying on the cap; filters `group`/`compliant` (agents) and `active` (policies) | complete | 2026-12-07 |
 | Core: local users, customizable RBAC, sessions | complete | 2026-10-23 |
 | Core: least-privilege DB role (no UPDATE/DELETE on audit and policy versions) | complete | 2026-10-23 |
-| Audit: NDJSON export done; SIEM connector, retention to-do | partial | 2026-10-24 |
+| Audit: NDJSON export, SIEM export (syslog RFC 5424 over TLS, HTTPS NDJSON, cursor, at least once), retention up to an exported signed anchor with a verifiable checkpoint (`audit_prune`); per-tenant retention and OpenTelemetry to-do | partial | 2026-12-07 |
 | Audit: signed anchors of the hash chain (migration `0026`, periodic + on demand, verified by `GET /v1/audit/verify`; detects truncation and rewrites); adversarial tests (`tests/audit_adversarial.rs`, `tests/tenant_isolation.rs`) | complete | 2026-11-02 |
 | Enrollment endpoints: per-address throttle and bounded audit of failed attempts (migration `0027`, [SECURITY-REVIEW.md](SECURITY-REVIEW.md) F-02) | complete | 2026-11-02 |
 | `X-Forwarded-For` trusted-hop count (`DELBERT_TRUST_FORWARDED_HOPS`) for the throttles and sessions (F-09) | complete | 2026-11-02 |

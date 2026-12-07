@@ -25,6 +25,14 @@ use crate::{
     compile::{self, Conflict, PolicyInput, Strategy},
 };
 
+/// What the status endpoint reports about audit export and retention.
+#[derive(Clone, Default)]
+pub struct AuditExport {
+    /// `syslog` or `http`.
+    pub sink: Option<String>,
+    pub retention_days: Option<i32>,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
@@ -64,6 +72,8 @@ pub struct AppState {
     pub audit_signer: Option<Arc<Signer>>,
     /// File each new audit anchor is appended to as an NDJSON line (`DELBERT_AUDIT_ANCHOR_FILE`).
     pub audit_anchor_file: Option<std::path::PathBuf>,
+    /// SIEM sink and retention, as configured (for the status endpoint; the loops run from main).
+    pub audit_export: AuditExport,
     pub content: ContentConfig,
     /// Whether new tenants require policy approval (`DELBERT_APPROVAL_DEFAULT`).
     pub approval_default: bool,
@@ -348,7 +358,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/audit", get(crate::audit_api::list))
         .route("/v1/audit/export", get(crate::audit_api::export))
         .route("/v1/audit/verify", get(audit_verify))
-        .route("/v1/audit/anchors", get(audit_anchors).post(audit_anchor_now));
+        .route("/v1/audit/anchors", get(audit_anchors).post(audit_anchor_now))
+        .route("/v1/audit/siem", get(crate::siem::export_status));
     if state.docs {
         app = app.merge(crate::openapi::docs());
     }

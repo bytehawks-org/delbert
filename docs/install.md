@@ -236,6 +236,23 @@ Agents of the site then enroll against the proxy's URL (`https://<proxy>:8443`).
 - **Policies from git or a directory:** content sources ([CONTENT.md](CONTENT.md), [REPOSITORY.md](REPOSITORY.md)); a local Forgejo/Gitea inside your stack works as the remote.
 - **S3 artifacts:** a Garage (or other S3) bucket and the `artifacts.s3_*` settings.
 
+## Audit export and retention
+
+The audit trail stays in PostgreSQL, hash-chained and signed by the anchors. Two optional settings send it to a SIEM and bound its size.
+
+**Export to a SIEM.** Set `audit.siem_url` (`DELBERT_SIEM_URL`):
+
+| URL | What the Core sends |
+|-----|---------------------|
+| `syslog+tls://siem.example.com:6514` | RFC 5424 messages over TLS, octet-counting framing (RFC 5425); facility `log audit` (13), severity `notice`, `warning` when the outcome is not `ok`; MSGID = action; the message is the event as JSON (the fields of `GET /v1/audit/export`) |
+| `https://siem.example.com/ingest` | `POST` of each batch as NDJSON (`application/x-ndjson`), `Authorization: Bearer` with `audit.siem_token_file`, `Idempotency-Key: delbert-audit-<first>-<last>` (`http://` works, for a collector on the same host) |
+
+`audit.siem_ca_file` adds a CA (PEM) to trust; for syslog it replaces the system CAs. `audit.siem_batch` (default 500 events) and `audit.siem_secs` (pause when idle, default 30) tune the pace. Events go in order; the cursor in the database moves only after the sink accepted a whole batch, so nothing is skipped, and after an outage the export continues where it stopped (with backoff up to 5 minutes). Delivery is **at least once**: a batch the sink accepted just before the Core stopped is sent again, so let the SIEM drop duplicates by `seq` (or `hash`). The state is at `GET /v1/audit/siem` (`audit:verify`): sink, last exported event, lag, last error.
+
+Collectors with a syslog-over-TLS input (rsyslog `imtcp`, Graylog, Wazuh) or an HTTP NDJSON input (Logstash, Fluent Bit, Vector) should take one of the two formats as they are; the tests use local collectors, none of these products was tried yet.
+
+**Retention.** `audit.retention_days` (`DELBERT_AUDIT_RETENTION_DAYS`, 0 = keep forever, otherwise at least 30) removes, once an hour, the events older than that, up to the newest signed anchor that covers only such events and, when a SIEM is configured, that was already exported. Removal happens in the database function `audit_prune`, which runs as the schema owner and checks the same rules again, whatever the Core asks; the runtime role still cannot delete events itself. A checkpoint keeps the hash of the last removed event, so `GET /v1/audit/verify` checks the remaining chain from there (`pruned` says how many events went) and every anchor still verifies; `delbert-sign verify-anchors` accepts an export that starts right after an anchor. Each run is audited as `audit.retention`. Retention needs anchors (a signing key): without them nothing is ever removed. Without a SIEM the Core warns at start, because the removed events then exist only in your own exports and backups.
+
 ## Backup and restore
 
 | Item | How | Changes |
@@ -243,7 +260,7 @@ Agents of the site then enroll against the proxy's URL (`https://<proxy>:8443`).
 | PostgreSQL | `pg_dump -Fc delbert` (or your platform's backups / PITR) | constantly |
 | Artifact store | the directory or bucket (object versioning on S3) | with uploads |
 | Content directories | `DELBERT_CONTENT_DIR`; git mirrors can be re-fetched, `directory` sources are the only copy | with edits |
-| Keys (`ca.key`, `secrets.key`, `k1.key`, `nats-issuer.seed`, certificates) | offline, encrypted | rarely |
+| Keys (`ca.key`, `secrets.key`, `k1.key`, `nats-issuer.seed`, `nats-xkey.seed`, certificates) | offline, encrypted | rarely |
 | Configuration (`.env`, Helm values, `core.toml`) | your configuration management | rarely |
 
 Per install path:

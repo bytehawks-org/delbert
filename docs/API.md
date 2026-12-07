@@ -50,6 +50,10 @@ JSON over HTTP, served by `delbert-core` (Axum). Interactive documentation: `/sw
 | `DELBERT_AUDIT_ANCHOR_SECS` | Interval of the automatic audit anchors (needs a signing key), default 3600, at least 10 |
 | `DELBERT_AUDIT_SIGNING_KEY_FILE` / `DELBERT_AUDIT_SIGNING_KID` | Optional dedicated key (same format as the policy key, `delbert-sign keygen`) for the audit anchors; must differ from the policy-signing key. Without it the policy-signing key signs the anchors; anchors signed with another key keep verifying while its public key is known (`DELBERT_AUDIT_ANCHOR_KEYS` for a retired one) |
 | `DELBERT_AUDIT_ANCHOR_FILE` | File each new audit anchor is appended to as an NDJSON line (put it on storage the database administrators cannot write) |
+| `DELBERT_SIEM_URL` | Export the audit trail: `syslog+tls://host:port` (RFC 5424 over TLS) or `https://...` (NDJSON POST); see [install.md](install.md) "Audit export and retention" |
+| `DELBERT_SIEM_TOKEN_FILE` (or `DELBERT_SIEM_TOKEN`), `DELBERT_SIEM_CA_FILE` | Bearer token of the HTTP sink; extra CA (PEM) to trust |
+| `DELBERT_SIEM_BATCH`, `DELBERT_SIEM_SECS` | Events per batch (default 500, 1-10000); pause when idle (default 30 s) |
+| `DELBERT_AUDIT_RETENTION_DAYS` | Remove events older than this (at least 30; default 0 = keep), up to an exported anchor |
 | `DELBERT_AUDIT_ANCHOR_KEYS` | `kid=publickey,...`: former signing keys kept only to verify the anchors they signed (see "Audit anchors") |
 | `DELBERT_CONFLICT_STRATEGY` | Comma-separated chain, `priority`, `error` (default `error`); `error` is always the implicit last resort |
 | `DELBERT_API_DOCS` | `false` disables Swagger UI and `/openapi.json` |
@@ -141,6 +145,7 @@ Policies, artifacts and tenant settings can come from a repository instead of th
 | `GET /v1/audit/export` | `audit:export` (scoped) | Same filters, NDJSON oldest first, with `occurred_at_micros`, `prev_hash` and `hash` to recompute the chain offline / feed a SIEM. The export records itself (`audit.export`) |
 | `GET /v1/audit/verify` | `audit:verify` (global) | Recompute the audit hash chain and check the signed anchors against it: `{events, first_bad, anchors, first_bad_anchor}` |
 | `GET /v1/audit/anchors` | `audit:verify` (global) | The signed anchors of the chain, newest first (`?limit=`) |
+| `GET /v1/audit/siem` | `audit:verify` (global) | State of the SIEM export and of retention: sink, `exported_through`, `lag`, `last_error`, `retention_days`, `pruned`, `pruned_through` |
 | `POST /v1/audit/anchors` | `audit:verify` (global) | Anchor the chain head now (`null` if the newest anchor already covers it); audited as `audit.anchor` |
 
 Errors are `{"error": "..."}` with 401, 403, 404, 409 (duplicate or in use), 422 (invalid input) or 503.

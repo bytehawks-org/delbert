@@ -71,13 +71,13 @@ pub struct AuditPage {
     pub next: Option<i64>,
 }
 
-type Row = (i64, i64, Option<Uuid>, Option<String>, String, String, Option<String>, String, Value, Option<Vec<u8>>, Vec<u8>);
+pub(crate) type Row = (i64, i64, Option<Uuid>, Option<String>, String, String, Option<String>, String, Value, Option<Vec<u8>>, Vec<u8>);
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn event(r: Row) -> AuditEvent {
+pub(crate) fn event(r: Row) -> AuditEvent {
     AuditEvent {
         seq: r.0,
         occurred_at_micros: r.1,

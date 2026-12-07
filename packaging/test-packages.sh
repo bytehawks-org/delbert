@@ -53,8 +53,8 @@ test "$(stat -c %U /var/lib/delbert-core)" = delbert
 test "$(stat -c %U /var/lib/delbert-proxy)" = delbert-proxy
 # The packaged configuration is accepted once the keys exist (docs/install.md "Linux packages").
 delbert-pki --dir /etc/delbert/keys bootstrap --core-dns delbert.example.com --nats-dns delbert.example.com >/dev/null
-chgrp delbert /etc/delbert/keys/*.key /etc/delbert/keys/nats-issuer.seed
-chmod 0640 /etc/delbert/keys/*.key /etc/delbert/keys/nats-issuer.seed
+chgrp delbert /etc/delbert/keys/*.key /etc/delbert/keys/*.seed
+chmod 0640 /etc/delbert/keys/*.key /etc/delbert/keys/*.seed
 set -a
 . /etc/delbert/core.env
 set +a

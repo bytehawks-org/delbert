@@ -25,6 +25,9 @@ delbert-pki = { path = "../delbert-pki" }
 nkeys.workspace = true
 delbert-policy = { path = "../delbert-policy" }
 rustls.workspace = true
+rustls-native-certs = "0.8"
+tokio-rustls = { version = "0.26", default-features = false }
+reqwest.workspace = true
 delbert-wire = { path = "../delbert-wire" }
 ed25519-dalek.workspace = true
 serde.workspace = true
