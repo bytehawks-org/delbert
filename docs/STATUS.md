@@ -1,6 +1,6 @@
 # Delbert - Status and handoff
 
-Snapshot for whoever continues the work (updated 2026-11-10). Design lives in [ABSTRACT.md](ABSTRACT.md); this file says what exists, how to run it and what to watch out for.
+Snapshot for whoever continues the work (updated 2026-12-07). Design lives in [ABSTRACT.md](ABSTRACT.md); this file says what exists, how to run it and what to watch out for.
 
 ## What exists
 
@@ -11,14 +11,14 @@ Snapshot for whoever continues the work (updated 2026-11-10). Design lives in [A
 | `delbert-pki` | internal CA behind a trait (rcgen backend), Ed25519 CSR signing, agent request proofs | `delbert-pki` CLI; `bootstrap` creates every key of a new installation |
 | `delbert-natsauth` | NATS authorization-callout building blocks | shared by Core and Proxy |
 | `delbert-fs` | crash-safe file replacement, private directories (Unix and Windows) | used by agent, proxy, PKI CLI |
-| `delbert-core` | REST API, PostgreSQL via SQLx (migrations 0001-0021), NATS bus + callout | RBAC v2 (tenant-scoped), shared artifacts and layered variables, configuration deliveries for the Operator, approval workflow, sessions/CSRF/MFA/throttling, API tokens, OIDC SSO, content sources (directory/git), artifacts in local dir or S3, audit browse/export, config file |
+| `delbert-core` | REST API, PostgreSQL via SQLx (migrations 0001-0031), NATS bus + callout (checked, `xkey`-encrypted requests; revoked clients kicked) | RBAC v2 (tenant-scoped), shared artifacts and layered variables, configuration deliveries for the Operator, approval workflow and change requests for artifacts and variables, service accounts, CRL, SIEM export and audit retention, sessions/CSRF/MFA/throttling, API tokens, OIDC SSO, content sources (directory/git), artifacts in local dir or S3, audit browse/export, config file |
 | `delbert-agent` | engine + daemon + CLI | enrollment, renewal with key rotation, trust updates; Windows preview (`winsvc.rs`, [WINDOWS.md](WINDOWS.md)) |
 | `deploy/container`, `deploy/helm/delbert`, `packaging/` | installers: compose + `install.sh`, Helm chart, deb/rpm (nfpm), MSI (WiX), install scripts | what was really run: [install.md](install.md) "How far the installers are verified" |
 | `delbert-proxy` | branch-office relay | see [PROXY.md](PROXY.md) |
 | `delbert-operator` | Kubernetes Operator | `DelbertBinding` CRD, rendering, identity, bundle fetch and reconcile loop ([OPERATOR.md](OPERATOR.md)); verified by hand on K3s 1.31.14 (manifests in `deploy/kubernetes/operator`, image target `operator`); no CI test, no leader election. Target Kubernetes >= 1.31. Design: [ABSTRACT.md](ABSTRACT.md) §5 |
 | `web/` (Next.js) | administration UI, milestones M0-M4 (complete) | backend-for-frontend, see [web/README.md](../web/README.md) |
 
-About 230 automated tests (unit, PostgreSQL, NATS; optional S3/git/Keycloak-backed checks run with environment variables). Container end-to-end scenarios and the real-system checks (Garage, Keycloak, Forgejo, key rotation) are in [TESTING.md](TESTING.md). Start with [quickstart.md](quickstart.md); deployment in [install.md](install.md). Repository: `bytehawks-org/delbert` on GitHub (`main`). Nothing is deployed anywhere.
+About 280 automated tests (unit, PostgreSQL, NATS; optional S3/git/Keycloak-backed checks run with environment variables). Container end-to-end scenarios and the real-system checks (Garage, Keycloak, Forgejo, key rotation) are in [TESTING.md](TESTING.md). Start with [quickstart.md](quickstart.md); deployment in [install.md](install.md). Repository: `bytehawks-org/delbert` on GitHub (`main`). Nothing is deployed anywhere.
 
 ## Run it
 
@@ -54,7 +54,7 @@ Signed audit anchors (migration `0026`) and adversarial tests exist since 2026-1
 
 ## Known limits
 
-See [ROADMAP.md](ROADMAP.md). The ones that matter most: web UI complete through M4 ([FRONTEND.md](FRONTEND.md)); Kubernetes Operator verified by hand on K3s 1.31.14 but with no automated end-to-end test; remediation (rollback to the last known good, [REMEDIATION.md](REMEDIATION.md)) and `service` tested with a scripted `systemctl` only, not on a real systemd host; the Windows agent is compiled but was never run on Windows ([WINDOWS.md](WINDOWS.md)); `service` only tested with a fake runner; no CRL/OCSP; proxy renewal not run live in a branch scenario ([ROTATION.md](ROTATION.md)); the Helm chart and the Kubernetes manifests were never run on a cluster (the chart not even rendered locally); no release published yet (the workflow exists, no tag); the deb/rpm files and the MSI are first built by CI, whose new jobs have not been seen green; the proxy has no configuration file.
+See [ROADMAP.md](ROADMAP.md). The ones that matter most: web UI complete through M4 ([FRONTEND.md](FRONTEND.md)); Kubernetes Operator verified by hand on K3s 1.31.14 but with no automated end-to-end test; remediation and `service` were run on real systemd 257 hosts (Debian and AlmaLinux 10, [TESTING.md](TESTING.md)) but `kill: after_timeout` and `on_failure: stop` were not; the Windows agent is compiled but was never run on Windows ([WINDOWS.md](WINDOWS.md)); a CRL exists, no OCSP; proxy renewal not run live in a branch scenario ([ROTATION.md](ROTATION.md)); the Helm chart runs on K3s in CI (single node), the plain Kubernetes manifests were never run; no release published yet (the workflow exists, no tag); packages and MSI are unsigned; the Windows agent never enrolled against a Core; the proxy has no configuration file.
 
 ## MVP assessment (2026-11-10)
 
@@ -74,17 +74,17 @@ Exit criteria (each is a run, not a feature), state on 2026-11-15:
 |---|-----------|-------|
 | 1 | CI green on `main`, `windows` and `packaging` included | done (run 19, 11 jobs) |
 | 2 | Helm chart on a real K3s, an agent enrolled from outside | done in CI (single node) |
-| 3 | Agent as a systemd service: package, `service`, remediation | done on systemd 257 (Debian); it found and fixed a bug that made every rollback impossible. RPM host not run |
+| 3 | Agent as a systemd service: package, `service`, remediation | done on systemd 257 (Debian 2026-11-15, AlmaLinux 10 rpm 2026-12-07, with a forced release); it found and fixed a bug that made every rollback impossible |
 | 4 | Backup and restore drill | done on the container install |
 | 5 | Tag `v0.1.0` and check every artifact | **open**: publishing is a decision for the owner; packages and MSI are unsigned |
 
-Known and acceptable for an MVP, to say in the release notes: wire compatibility between versions is not guaranteed (agents reject verbs they do not know: upgrade agents first); no HA of the Core and NATS; packages unsigned; `specificity` conflict strategy, resolution records, SAML and LDAP/AD login, SIEM connector (NDJSON export exists), pagination of lists are post-MVP ([ROADMAP.md](ROADMAP.md)).
+Known and acceptable for an MVP, to say in the release notes: wire compatibility between versions is not guaranteed (agents reject verbs they do not know: upgrade agents first); no HA of the Core and NATS; packages unsigned; `specificity` conflict strategy, resolution records, SAML and LDAP/AD login are post-MVP (the SIEM connector and paging were done in phase 1b, 2026-12-07) ([ROADMAP.md](ROADMAP.md)).
 
 ## Next steps
 
 0. Repository layout and the online editor are done ([REPOSITORY.md](REPOSITORY.md)); next there: files and templates per group and host, shared content from a repository, schema completion and merge requests from the editor.
 
-1. Follow [PLAN.md](PLAN.md): phase 1b (every open S/M item, decided 2026-12-07; the tag `v0.1.0` stays the owner's decision), then phase 2 with 2.8, secrets v2 and certificate delegation ([CERTIFICATES.md](CERTIFICATES.md)). Earlier order: phase 0 (the five exit criteria of the MVP assessment above) before anything else, then phase 1 (safety gaps). Then web e2e in CI and the optional integrations (external key and secret providers). The UI is complete through M4 ([FRONTEND.md](FRONTEND.md)); a tenant "delete" is an archive.
+1. Follow [PLAN.md](PLAN.md). Phases 0 (except the tag `v0.1.0`, the owner's decision), 1 and 1b are done. Now 2.8, secrets and certificate delegation ([CERTIFICATES.md](CERTIFICATES.md)), in the order (b) inventory and `tls_watch`, (c) ACME HTTP-01, (d) DNS-01, (a) secrets v2; then 2.4 (console CRUD for every element). Then web e2e in CI and the optional integrations (external key and secret providers). The UI is complete through M4 ([FRONTEND.md](FRONTEND.md)); a tenant "delete" is an archive.
 2. Kubernetes Operator; Windows: ACL model and `package` backend ([WINDOWS.md](WINDOWS.md) "Next steps"). (The CA is behind a trait, rcgen backend only: [API.md](API.md) `DELBERT_CA_BACKEND`.) (Per-action audit events from agents are done, also through the proxy: [API.md](API.md) "Agent audit events".)
 3. Proxy config file and live branch check of proxy renewal; SSH remotes and signed commits for content sources; Entra ID check against a real tenant.
 
