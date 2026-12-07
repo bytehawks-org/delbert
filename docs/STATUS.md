@@ -48,6 +48,10 @@ Cross-builds without a container (what the packaging uses): `pip install cargo-z
 - Configuration: TOML file under the environment; strict keys; `--check-config`.
 - Migrations are plain SQL run as the schema owner; the Core runs as a least-privilege role. The project is unreleased: migrations were edited/dropped columns in place before (0005, 0012).
 
+## Security and audit foundations
+
+Signed audit anchors (migration `0026`) and adversarial tests exist since 2026-11-02; open findings and the list of what was not reviewed are in [SECURITY-REVIEW.md](SECURITY-REVIEW.md). Read it before relying on the audit trail.
+
 ## Known limits
 
 See [ROADMAP.md](ROADMAP.md). The ones that matter most: web UI complete through M4 ([FRONTEND.md](FRONTEND.md)); Kubernetes Operator verified by hand on K3s 1.31.14 but with no automated end-to-end test; remediation (rollback to the last known good, [REMEDIATION.md](REMEDIATION.md)) and `service` tested with a scripted `systemctl` only, not on a real systemd host; the Windows agent is compiled but was never run on Windows ([WINDOWS.md](WINDOWS.md)); `service` only tested with a fake runner; no CRL/OCSP; proxy renewal not run live in a branch scenario ([ROTATION.md](ROTATION.md)); the Helm chart and the Kubernetes manifests were never run on a cluster (the chart not even rendered locally); no release published yet (the workflow exists, no tag); the deb/rpm files and the MSI are first built by CI, whose new jobs have not been seen green; the proxy has no configuration file.

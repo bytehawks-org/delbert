@@ -41,7 +41,7 @@ podman compose -f compose.e2e.yaml up -d --no-build postgres nats core web
 curl --cacert dev/pki/ca.pem https://localhost:8080/healthz        # {"status":"ok"}
 ```
 
-The Core created its database schema, the first administrator (`admin`, password `e2e-admin-password`) and listens on HTTPS. The web UI is at <http://localhost:3000> (sign in as `admin`; browse tenants, agents, policies with their versions, proxies and the audit trail; editing arrives in later milestones). The API documentation is at <https://localhost:8080/swagger-ui/> (your browser will not trust the throw-away CA; the `curl` commands below do, through `--cacert`).
+The Core created its database schema, the first administrator (`admin`, password `e2e-admin-password`) and listens on HTTPS. The web UI is at <http://localhost:3000> (sign in as `admin`; browse and manage tenants, agents, policies with their versions and the editor, secrets, artifacts, users, proxies and the audit trail). The API documentation is at <https://localhost:8080/swagger-ui/> (your browser will not trust the throw-away CA; the `curl` commands below do, through `--cacert`).
 
 ## 4. Log in and create a tenant, an artifact and a policy
 
@@ -99,7 +99,7 @@ Policies are immutable versions; the new one reached the agent in seconds throug
 
 ```sh
 auth "$API/v1/audit?limit=5" | jq -r '.events[] | "\(.seq) \(.action) \(.actor) \(.outcome)"'
-auth $API/v1/audit/verify | jq -c .      # {"events":11,"first_bad":null}: the hash chain is intact
+auth $API/v1/audit/verify | jq -c .      # {"events":11,"first_bad":null,"anchors":0,"first_bad_anchor":null}: the hash chain is intact
 ```
 
 Every change is an append-only, hash-chained event; `GET /v1/audit/export` produces NDJSON for a SIEM.

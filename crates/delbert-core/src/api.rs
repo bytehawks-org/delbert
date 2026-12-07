@@ -54,6 +54,14 @@ pub struct AppState {
     pub trust: Option<delbert_wire::TrustUpdate>,
     /// Keys agents should know at enrollment besides the active one.
     pub published_keys: Vec<delbert_wire::TrustedKey>,
+    /// Former signing keys still needed to verify old audit anchors (`DELBERT_AUDIT_ANCHOR_KEYS`),
+    /// kept apart from `published_keys` so that retiring a key on the agents does not
+    /// invalidate the anchors it signed.
+    pub audit_keys: Vec<delbert_wire::TrustedKey>,
+    /// Dedicated key for the audit anchors (`DELBERT_AUDIT_SIGNING_KEY_FILE`); the policy-signing key is used when absent.
+    pub audit_signer: Option<Arc<Signer>>,
+    /// File each new audit anchor is appended to as an NDJSON line (`DELBERT_AUDIT_ANCHOR_FILE`).
+    pub audit_anchor_file: Option<std::path::PathBuf>,
     pub content: ContentConfig,
     /// Whether new tenants require policy approval (`DELBERT_APPROVAL_DEFAULT`).
     pub approval_default: bool,
@@ -69,6 +77,19 @@ pub struct CaRotation {
 }
 
 impl AppState {
+    /// The key that signs audit anchors: the dedicated one if configured, else the policy-signing key.
+    pub fn anchor_signer(&self) -> Option<Arc<Signer>> {
+        self.audit_signer.clone().or_else(|| self.signer.clone())
+    }
+
+    /// Every public key an audit anchor may have been signed with: the current signers, the published
+    /// and the retired-but-kept ones, so a switch of key does not invalidate older anchors.
+    pub fn anchor_verifier(&self) -> delbert_wire::Verifier {
+        let mut keys: Vec<delbert_wire::TrustedKey> = self.published_keys.iter().chain(&self.audit_keys).cloned().collect();
+        keys.extend(self.signer.iter().map(|s| delbert_wire::TrustedKey { kid: s.kid().to_owned(), public_key: s.public_key_b64() }));
+        audit::anchor_keys(self.audit_signer.as_deref(), &keys)
+    }
+
     /// PEM bundle handed to enrolling components: the active CA first, then the announced ones.
     pub fn ca_bundle(&self) -> Option<String> {
         let ca = self.pki.as_ref()?;
@@ -100,8 +121,12 @@ impl Default for ContentConfig {
 pub struct AuthConfig {
     /// Add `Secure` to the session cookie (turn off only for plain-HTTP development).
     pub cookie_secure: bool,
-    /// Take the client address from `X-Forwarded-For` (only behind a trusted reverse proxy).
+    /// Take the client address from `X-Forwarded-For` (only behind trusted reverse proxies).
     pub trust_forwarded: bool,
+    /// How many trusted reverse proxies append to `X-Forwarded-For`: the client is the entry that
+    /// many from the right (1 = the address the single, nearest proxy saw). Entries further left are
+    /// client-supplied and ignored. Only used with `trust_forwarded`.
+    pub forwarded_hops: usize,
     /// Who must have a second factor.
     pub mfa: MfaPolicy,
     /// Public base URL of the Core (`https://delbert.example.com`): single sign-on redirect URIs.
@@ -131,11 +156,33 @@ pub enum MfaPolicy {
 
 impl Default for AuthConfig {
     fn default() -> Self {
-        AuthConfig { cookie_secure: true, trust_forwarded: false, mfa: MfaPolicy::Optional, public_url: None, ui_url: None, local_login: LocalLogin::All }
+        AuthConfig { cookie_secure: true, trust_forwarded: false, forwarded_hops: 1, mfa: MfaPolicy::Optional, public_url: None, ui_url: None, local_login: LocalLogin::All }
     }
 }
 
 // --- errors -------------------------------------------------------------------------
+
+/// Response headers for the JSON API: no caching of tokens, secrets lists or the audit trail by a
+/// browser or an intermediary, no content sniffing, no rendering as a page. Headers a handler set
+/// itself are kept.
+async fn api_security_headers(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    use axum::http::HeaderValue;
+    let docs = req.uri().path().starts_with("/swagger-ui") || req.uri().path() == "/openapi.json";
+    let mut resp = next.run(req).await;
+    if docs {
+        return resp; // the documentation is a page with its own scripts
+    }
+    let h = resp.headers_mut();
+    for (name, value) in [
+        ("cache-control", "no-store"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+        ("content-security-policy", "default-src 'none'; frame-ancestors 'none'"),
+    ] {
+        h.entry(name).or_insert(HeaderValue::from_static(value));
+    }
+    resp
+}
 
 pub struct ApiError(pub StatusCode, pub String);
 
@@ -160,6 +207,11 @@ impl From<sqlx::Error> for ApiError {
             if db.is_foreign_key_violation() {
                 return ApiError::new(StatusCode::CONFLICT, "still in use");
             }
+            // 22021: a NUL byte or invalid UTF-8 in a text value; 22P05: `\u0000` in a JSON value.
+            // PostgreSQL cannot store them: the client sent bad data, not the server failed.
+            if matches!(db.code().as_deref(), Some("22021" | "22P05")) {
+                return ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "the request contains characters that cannot be stored (NUL)");
+            }
         }
         tracing::error!("database error: {e}");
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
@@ -168,6 +220,9 @@ impl From<sqlx::Error> for ApiError {
 
 impl From<audit::AuditError> for ApiError {
     fn from(e: audit::AuditError) -> Self {
+        if let audit::AuditError::Db(db) = e {
+            return db.into();
+        }
         tracing::error!("audit error: {e}");
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
     }
@@ -274,11 +329,12 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/agent/{tenant}/{agent}/events", post(crate::agent_events::post))
         .route("/v1/audit", get(crate::audit_api::list))
         .route("/v1/audit/export", get(crate::audit_api::export))
-        .route("/v1/audit/verify", get(audit_verify));
+        .route("/v1/audit/verify", get(audit_verify))
+        .route("/v1/audit/anchors", get(audit_anchors).post(audit_anchor_now));
     if state.docs {
         app = app.merge(crate::openapi::docs());
     }
-    app.with_state(state)
+    app.layer(axum::middleware::from_fn(api_security_headers)).with_state(state)
 }
 
 /// The CA certificates of this installation (PEM). Public on purpose: a certificate is not a
@@ -900,5 +956,36 @@ pub async fn issue(st: &AppState, tenant: String, agent: String, actor: &str) ->
 #[utoipa::path(get, path = "/v1/audit/verify", tag = "audit", security(("bearer" = [])), responses((status = 200, body = audit::Verification)))]
 pub async fn audit_verify(State(st): State<AppState>, Authn(user): Authn) -> ApiResult<Json<audit::Verification>> {
     user.require_global("audit:verify")?;
-    Ok(Json(audit::verify(&st.pool).await?))
+    Ok(Json(audit::verify(&st.pool, &st.anchor_verifier()).await?))
+}
+
+#[derive(serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AnchorsQuery {
+    /// How many anchors, newest first (default 100, at most 1000).
+    pub limit: Option<i64>,
+}
+
+/// The signed anchors of the audit chain, newest first. Copy them somewhere the database
+/// administrators cannot write (SIEM, WORM storage): see `docs/API.md` "Audit anchors".
+#[utoipa::path(get, path = "/v1/audit/anchors", tag = "audit", security(("bearer" = [])), params(AnchorsQuery), responses((status = 200, body = Vec<audit::Anchor>)))]
+pub async fn audit_anchors(State(st): State<AppState>, Authn(user): Authn, axum::extract::Query(q): axum::extract::Query<AnchorsQuery>) -> ApiResult<Json<Vec<audit::Anchor>>> {
+    user.require_global("audit:verify")?;
+    Ok(Json(audit::anchors(&st.pool, q.limit.unwrap_or(100).clamp(1, 1000)).await?))
+}
+
+/// Anchor the chain head now (the Core also does it periodically). `null` when the newest
+/// anchor already covers the head. Audited.
+#[utoipa::path(post, path = "/v1/audit/anchors", tag = "audit", security(("bearer" = [])), responses((status = 200, body = Option<audit::Anchor>), (status = 409, description = "no signing key configured")))]
+pub async fn audit_anchor_now(State(st): State<AppState>, Authn(user): Authn) -> ApiResult<Json<Option<audit::Anchor>>> {
+    user.require_global("audit:verify")?;
+    let signer = st.anchor_signer().ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "no signing key is configured: audit anchors cannot be signed"))?;
+    let anchor = audit::create_anchor(&st.pool, &signer).await?;
+    if let Some(a) = &anchor {
+        audit::emit(a, st.audit_anchor_file.as_deref()).await;
+        let mut tx = st.pool.begin().await?;
+        audit::append(&mut tx, &audit::NewEvent { tenant_id: None, actor: &user.username, action: "audit.anchor", target: Some(&a.id.to_string()), outcome: "ok", details: serde_json::json!({ "seq": a.seq, "events": a.events, "kid": a.kid }) }).await?;
+        tx.commit().await?;
+    }
+    Ok(Json(anchor))
 }

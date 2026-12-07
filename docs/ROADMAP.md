@@ -18,7 +18,21 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Core: paging of policy versions and content snapshots (they grow with history); the console follows `X-Next-After` instead of relying on the cap; filters on lists | to-do | 2026-11-15 |
 | Core: local users, customizable RBAC, sessions | complete | 2026-10-23 |
 | Core: least-privilege DB role (no UPDATE/DELETE on audit and policy versions) | complete | 2026-10-23 |
-| Audit: NDJSON export done; signed anchors for the chain, SIEM connector, retention to-do | partial | 2026-10-24 |
+| Audit: NDJSON export done; SIEM connector, retention to-do | partial | 2026-10-24 |
+| Audit: signed anchors of the hash chain (migration `0026`, periodic + on demand, verified by `GET /v1/audit/verify`; detects truncation and rewrites); adversarial tests (`tests/audit_adversarial.rs`, `tests/tenant_isolation.rs`) | complete | 2026-11-02 |
+| Enrollment endpoints: per-address throttle and bounded audit of failed attempts (migration `0027`, [SECURITY-REVIEW.md](SECURITY-REVIEW.md) F-02) | complete | 2026-11-02 |
+| `X-Forwarded-For` trusted-hop count (`DELBERT_TRUST_FORWARDED_HOPS`) for the throttles and sessions (F-09) | complete | 2026-11-02 |
+| Nonce cache for signed agent proofs (F-05, `replay.rs`); enrollment key bound to an agent name (F-06, migration `0028`); dedicated audit signing key (F-04) | complete | 2026-11-02 |
+| Callout hardening: pinned NATS server nkey and `xkey` (F-07); a maintained YAML parser instead of `unsafe-libyaml`; `cargo deny` | to-do | 2026-11-02 |
+| YAML parsing DoS (quadratic in nesting) closed by `guard_yaml`; mutation tests of the policy parser, CSRs and certificates (F-10) | complete | 2026-11-02 |
+| Hostile input: NUL bytes answer 422 instead of 500 everywhere; artifact names, hashes and size limit tested (F-11) | complete | 2026-11-02 |
+| `web/openapi.json` and the generated client regenerated (audit anchors, `agent_name` on enrollment keys, verify fields); console views for anchors and name-bound keys | partial | 2026-11-02 |
+| ASVS 4.0.3 L2 self-assessment ([ASVS.md](ASVS.md)); template evaluation bounded by fuel (F-12); security headers on every API answer (F-13) | complete | 2026-11-02 |
+| ASVS gaps: SSRF filter for configurable URLs; self-service password change, maximum length, breached-password check; security log for access-control failures; general API rate limit; MFA for administrators by default; TLS 1.3-only policy | to-do | 2026-11-02 |
+| `cargo audit` in CI (workflow `audit`, weekly too; reviewed exceptions in `.cargo/audit.toml`) | complete | 2026-11-02 |
+| Independent security review of the areas listed as not reviewed in [SECURITY-REVIEW.md](SECURITY-REVIEW.md) | to-do | 2026-11-02 |
+| Audit: anchors emitted to the log and to a file (`DELBERT_AUDIT_ANCHOR_FILE`), offline check with `delbert-sign verify-anchors` | complete | 2026-11-02 |
+| Audit: export of the trail itself to an external sink (scheduled), console view of the anchors | to-do | 2026-11-02 |
 | Conflicts: `priority` and `error` strategies implemented; `specificity`, per-policy/resource overrides, resolution records, impact preview to-do | partial | 2026-10-24 |
 | Core: evaluate `target.when` (restricted expression language) | to-do | 2026-10-23 |
 | Agent: daemon with NATS pull, notifications, reports, cached policy | complete | 2026-10-23 |

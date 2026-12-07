@@ -32,7 +32,8 @@ JSON over HTTP, served by `delbert-core` (Axum). Interactive documentation: `/sw
 | `DELBERT_CONTENT_POLL` | `false` disables the background polling of sources with `poll_secs` (default on) |
 | `DELBERT_MFA_REQUIRED` | `none` (default), `admins` (users with a global role) or `all`: who must set up TOTP. Without it such a user only reaches the profile and the enrolment endpoints |
 | `DELBERT_COOKIE_INSECURE` | `true` drops the `Secure` flag of the session cookie (plain-HTTP development only) |
-| `DELBERT_TRUST_FORWARDED` | `true` takes the client address from `X-Forwarded-For` (only behind a trusted reverse proxy); used for login throttling and the session list |
+| `DELBERT_TRUST_FORWARDED` | `true` takes the client address from `X-Forwarded-For` (only behind trusted reverse proxies); used for login throttling, enrollment throttling and the session list |
+| `DELBERT_TRUST_FORWARDED_HOPS` | With the above: how many trusted reverse proxies append to `X-Forwarded-For`, default 1 (1-10). The client is the entry that many from the right; entries further left are client-supplied and ignored. A single proxy that replaces or appends: 1. CDN then ingress: 2. A shorter list, or an entry that is not an IP address, falls back to the connection's address |
 | `DELBERT_APPROVAL_DEFAULT` | `true` = new tenants require policy approval (default `false`) |
 | `DATABASE_URL` | PostgreSQL connection of the runtime role (member of `delbert_app`, see Database) (required) |
 | `DATABASE_MIGRATE_URL` | Schema owner connection used only to run migrations; defaults to `DATABASE_URL` |
@@ -44,6 +45,10 @@ JSON over HTTP, served by `delbert-core` (Axum). Interactive documentation: `/sw
 | `DELBERT_CA_EXTRA_FILES`, `DELBERT_CA_RETIRE`, `DELBERT_CERT_RENEW_ISSUED_BEFORE` | Internal CA rotation: other CAs to announce, fingerprints to forget, renew certificates issued before (Unix seconds) ([ROTATION.md](ROTATION.md)) |
 | `DELBERT_SECRETS_OLD_KEY_FILES` | Previous secrets keys, comma separated, readable while re-sealing |
 | `DELBERT_POLICY_TTL_SECS` | Validity of issued policies, default 86400 |
+| `DELBERT_AUDIT_ANCHOR_SECS` | Interval of the automatic audit anchors (needs a signing key), default 3600, at least 10 |
+| `DELBERT_AUDIT_SIGNING_KEY_FILE` / `DELBERT_AUDIT_SIGNING_KID` | Optional dedicated key (same format as the policy key, `delbert-sign keygen`) for the audit anchors; must differ from the policy-signing key. Without it the policy-signing key signs the anchors; anchors signed with another key keep verifying while its public key is known (`DELBERT_AUDIT_ANCHOR_KEYS` for a retired one) |
+| `DELBERT_AUDIT_ANCHOR_FILE` | File each new audit anchor is appended to as an NDJSON line (put it on storage the database administrators cannot write) |
+| `DELBERT_AUDIT_ANCHOR_KEYS` | `kid=publickey,...`: former signing keys kept only to verify the anchors they signed (see "Audit anchors") |
 | `DELBERT_CONFLICT_STRATEGY` | Comma-separated chain, `priority`, `error` (default `error`); `error` is always the implicit last resort |
 | `DELBERT_API_DOCS` | `false` disables Swagger UI and `/openapi.json` |
 
@@ -122,7 +127,9 @@ Policies, artifacts and tenant settings can come from a repository instead of th
 | `POST /v1/proxies/{site}/renew` | the proxy's proof | Proxy certificate renewal with a new key |
 | `GET /v1/audit` | `audit:read` (scoped) | Browse the trail, newest first. Filters `tenant`, `actor`, `action` (`policy.*` = prefix), `target`, `outcome`, `from`, `to` (unix seconds); keyset paging with `limit` (max 1000) and `before` = the `next` of the previous page. A tenant-scoped grant sees only its tenants' events |
 | `GET /v1/audit/export` | `audit:export` (scoped) | Same filters, NDJSON oldest first, with `occurred_at_micros`, `prev_hash` and `hash` to recompute the chain offline / feed a SIEM. The export records itself (`audit.export`) |
-| `GET /v1/audit/verify` | `audit:verify` (global) | Recompute the audit hash chain: `{events, first_bad}` |
+| `GET /v1/audit/verify` | `audit:verify` (global) | Recompute the audit hash chain and check the signed anchors against it: `{events, first_bad, anchors, first_bad_anchor}` |
+| `GET /v1/audit/anchors` | `audit:verify` (global) | The signed anchors of the chain, newest first (`?limit=`) |
+| `POST /v1/audit/anchors` | `audit:verify` (global) | Anchor the chain head now (`null` if the newest anchor already covers it); audited as `audit.anchor` |
 
 Errors are `{"error": "..."}` with 401, 403, 404, 409 (duplicate or in use), 422 (invalid input) or 503.
 
