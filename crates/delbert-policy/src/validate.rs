@@ -322,8 +322,16 @@ fn check_fields(r: &Resource, errors: &mut Vec<ValidationError>) {
         }
     }
     if let Some(c) = &r.copy {
-        if c.src.is_some() == c.content.is_some() {
-            errors.push(field_err(r, "copy requires exactly one of 'src' or 'content'"));
+        if [c.src.is_some(), c.content.is_some(), c.content_secret.is_some()].iter().filter(|x| **x).count() != 1 {
+            errors.push(field_err(r, "copy requires exactly one of 'src', 'content' or 'content_secret'"));
+        }
+        if c.content_secret_field.is_some() && c.content_secret.is_none() {
+            errors.push(field_err(r, "'content_secret_field' needs 'content_secret'"));
+        }
+        if let Some(s) = &c.content_secret
+            && (s.is_empty() || s.len() > 128 || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
+        {
+            errors.push(field_err(r, "invalid 'content_secret' name"));
         }
         if let Some(src) = &c.src {
             if !src.starts_with("artifact://") {

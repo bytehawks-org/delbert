@@ -128,7 +128,7 @@ export default async function Tenant({ params }: Props) {
           )}
         </Card>
         <Card id="secrets" title={t("secrets")}>
-          {sec ? <SecretsPanel tenant={tenant} canWrite={can(me, "secrets:write", tenant)} secrets={sec.map((x) => ({ name: x.name, updated_by: x.updated_by, updatedLabel: stamp(x.updated_at) }))} /> : denied}
+          {sec ? <SecretsPanel tenant={tenant} canWrite={can(me, "secrets:write", tenant)} secrets={sec.map((x) => ({ ...x, updatedLabel: stamp(x.updated_at), expiresLabel: x.expires_at ? stamp(x.expires_at) : null, expiringSoon: !!x.expires_at && x.expires_at - now < 30 * 86400 }))} /> : denied}
         </Card>
       </div>
       {unwrap(issuers) && (

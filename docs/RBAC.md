@@ -45,8 +45,9 @@ Roles carry a `scope` (`global` or `tenant`): a role meant for tenants cannot be
 | `policies:read` | read policies, versions, diffs | |
 | `policies:write` | create a version (a *draft* when approval is required, else it goes live) | |
 | `policies:approve` | approve or reject a submitted version, roll back; approve or reject a tenant change request (artifacts, variables) | |
-| `secrets:read` | list secret names | |
-| `secrets:write` | set / delete secrets | |
+| `secrets:read` | secret metadata, versions (no values), usage | |
+| `secrets:write` | set, generate, delete secrets | |
+| `secrets:rollback` | make a kept version current again; tenant-admin | |
 | `artifacts:read`, `artifacts:write` | list / upload artifacts | |
 | `proxies:read`, `proxies:write` | list / manage proxies | yes |
 | `globals:read`, `globals:write` | shared artifacts and shared variables (inherited by every tenant); `read` is in the built-in `viewer` and `auditor` | yes |

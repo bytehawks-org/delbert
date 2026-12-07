@@ -63,7 +63,7 @@ A policy (and the variables and tenant files of a content repository) may contai
 | Verb | Purpose | Main parameters | Ansible analogue |
 |------|---------|-----------------|------------------|
 | `file` | Path state | `path`, `state` (file, directory, link, absent), `owner`, `group`, `mode`, `target` | file |
-| `copy` | Static file from artifact or inline | `src`/`content`, `dest`, `owner`, `group`, `mode` | copy |
+| `copy` | Static file from artifact, inline or a tenant secret | `src`/`content`/`content_secret` (+ `content_secret_field`), `dest`, `owner`, `group`, `mode` | copy |
 | `template` | Rendered file | `src`, `dest`, `vars`, ownership/mode | template |
 | `line_in_file` | Ensure a line is there, or (`state: absent`) that it is not | `path`, `line`, `regexp`, `state`, `insert_after`/`insert_before` | lineinfile |
 | `block_in_file` | Ensure a marked block (**implemented**) | `path`, `block`, `marker`, `state` | blockinfile |
@@ -403,6 +403,7 @@ spec:
 ## Secrets and artifacts in policies
 
 - `spec.secrets: [name, ...]` asks for tenant secrets; templates read them as `{{ secrets.name }}` (undefined names are errors). Secret values never appear in YAML.
+- `copy` with `content_secret: <name>` writes a tenant secret as a file, with no template: the secret is delivered without listing it in `spec.secrets`, the diff only says "content differs". For a `tls` secret `content_secret_field` picks `fullchain` (the leaf and the intermediates), `cert` (the leaf), `chain` (the intermediates) or `key`; without it the whole value is written as stored. Exactly one of `src`, `content`, `content_secret`. Give a key file a strict `mode` (`0600`).
 - `artifact://<name>` in `copy.src` and `template.src` refers to an artifact uploaded through the API: the tenant's own, or else a **shared (global)** one of the platform (a tenant overrides a shared artifact by uploading one with the same name). On the agent it is pinned by the SHA-256 in the signed policy. Local YAML runs (`check`/`apply`) still read artifacts from a directory and skip the pin.
 
 ## Backend selection

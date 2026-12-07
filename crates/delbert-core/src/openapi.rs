@@ -42,6 +42,7 @@ impl Modify for BearerAuth {
         crate::signing::status, crate::signing::ca_status,
         api::audit_verify, api::audit_anchors, api::audit_anchor_now, crate::siem::export_status, crate::audit_api::list, crate::audit_api::export,
         crate::secrets::key_status, crate::secrets::reseal, crate::secrets::put_secret, crate::secrets::list_secrets, crate::secrets::delete_secret,
+        crate::secrets::get_secret, crate::secrets::generate_secret, crate::secrets::rollback_secret, crate::secrets::secret_usage,
         crate::artifacts::put_artifact, crate::artifacts::list_artifacts, crate::artifacts::agent_download,
         crate::artifacts::put_global_artifact, crate::artifacts::list_global_artifacts,
         crate::variables::put_global, crate::variables::delete_global, crate::variables::list_global, crate::variables::put_variable, crate::variables::delete_variable,

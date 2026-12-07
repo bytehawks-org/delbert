@@ -73,6 +73,8 @@ The certificate work needs a better secret store first; it is useful on its own.
 
 Limits kept: 64 KiB per value, write-only API, age sealing with reseal, external providers (OpenBao...) stay optional ([ROADMAP.md](ROADMAP.md)).
 
+**As built** (2.8 a, migration `0035`, `secrets.rs`): versions in `secret_versions`, sealed like before and covered by reseal; retention is a constant 5 (not a setting), pruning is part of the write audit. A rollback is a new version with the old value (the history never goes back). Kinds `opaque`, `password` (also from `generate`), `tls`, `ssh_key`; a `tls` key must be PKCS#8 (`openssl pkcs8 -topk8 -nocrypt`). `labels` are stored and shown, not yet used for selection. Alert thresholds are shared with certificates (`DELBERT_CERT_ALERT_DAYS`), not per tenant; `secret.expiring`, `secret.expired` and `secret.rotation_due` are raised once per threshold and version by the hourly certificate job. Delivery records: one row per agent and secret (the last version received) in `secret_issues`, and a `secret.issued` audit event the first time an agent gets a version; the console preview of an effective policy counts as an issue (it signs one). Not recorded: deliveries to the Operator (`deliveries.rs`). Not done: four-eyes for new secret versions (2.5 covers artifacts and variables only), automatic rotation of `password` secrets.
+
 ## Part 2 - ACME issuers (Core)
 
 A tenant object, CRUD at `/v1/tenants/{t}/acme-issuers/{name}`, console page, Swagger:

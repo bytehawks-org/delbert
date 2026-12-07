@@ -233,7 +233,9 @@ pub fn compile_with(inputs: &[PolicyInput], chain: &[Strategy], catalog: &BTreeM
         .flat_map(artifact_names)
         .filter_map(|n| catalog.get(n).map(|a| (n.to_owned(), a.clone())))
         .collect();
-    let secrets = inputs.iter().flat_map(|p| p.secrets.iter().cloned()).collect();
+    // Named by the policies, and written as files by the resources that remain (`content_secret`).
+    let mut secrets: BTreeSet<String> = inputs.iter().flat_map(|p| p.secrets.iter().cloned()).collect();
+    secrets.extend(resources.iter().filter_map(|r| r.copy.as_ref()?.content_secret.clone()));
 
     Compiled { resources, vars, conflicts, artifacts, secrets, acme: BTreeMap::new() }
 }

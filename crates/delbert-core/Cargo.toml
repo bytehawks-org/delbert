@@ -48,6 +48,8 @@ data-encoding = "2"
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+x509-parser = "0.18"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem", "x509-parser"] }
 
 [dev-dependencies]
 age.workspace = true
@@ -57,3 +59,4 @@ tempfile.workspace = true
 p256 = { version = "0.13", features = ["ecdsa"] }
 rand_core.workspace = true
 tower = { version = "0.5", features = ["util"] }
+time = "0.3"

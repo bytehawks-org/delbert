@@ -5615,7 +5615,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Names only; values are never returned",
+            "description": "Metadata only; values are never returned",
             "content": {
               "application/json": {
                 "schema": {
@@ -5639,10 +5639,55 @@
       }
     },
     "/v1/tenants/{tenant}/secrets/{name}": {
+      "get": {
+        "tags": [
+          "secrets"
+        ],
+        "operationId": "get_secret",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Metadata and kept versions; values are never returned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
       "put": {
         "tags": [
           "secrets"
         ],
+        "description": "Requires `secrets:write`. A value makes a new version (the newest 5 are kept, plus the current one); without a value only metadata changes.",
         "operationId": "put_secret",
         "parameters": [
           {
@@ -5696,6 +5741,7 @@
         "tags": [
           "secrets"
         ],
+        "description": "Requires `secrets:write`. Deletes every version and the delivery records.",
         "operationId": "delete_secret",
         "parameters": [
           {
@@ -5718,6 +5764,161 @@
         "responses": {
           "204": {
             "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/secrets/{name}/generate": {
+      "post": {
+        "tags": [
+          "secrets"
+        ],
+        "description": "Requires `secrets:write`. The Core makes a random value as a new version of kind `password`; nobody sees it, policies use it.",
+        "operationId": "generate_secret",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/secrets/{name}/rollback": {
+      "post": {
+        "tags": [
+          "secrets"
+        ],
+        "description": "Requires `secrets:rollback`. Makes a kept version the current one again; agents get it with their next policy.",
+        "operationId": "rollback_secret",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "Already the current version"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/secrets/{name}/usage": {
+      "get": {
+        "tags": [
+          "secrets"
+        ],
+        "operationId": "secret_usage",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretUsage"
+                }
+              }
+            }
           },
           "404": {
             "description": ""
@@ -7579,6 +7780,27 @@
           }
         }
       },
+      "GenerateBody": {
+        "type": "object",
+        "properties": {
+          "alphabet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`alnum` (default), `hex`, `base64url` or `printable` (ASCII without space)."
+          },
+          "length": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "8-256, default 32.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "GlobalSettings": {
         "type": "object",
         "required": [
@@ -8624,6 +8846,19 @@
           }
         }
       },
+      "RollbackBody": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "SealedCount": {
         "type": "object",
         "required": [
@@ -8647,25 +8882,172 @@
       },
       "SecretBody": {
         "type": "object",
+        "description": "A write: a new value (a new version) and/or metadata. Fields left out keep their value.",
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Declared expiry, Unix seconds (`0` clears it). Ignored for `tls`: derived from the leaf."
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SecretKind",
+                "description": "Kind of a new secret, or a new kind with a new value. Default `opaque`."
+              }
+            ]
+          },
+          "labels": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "At most 20 labels; keys like names, values at most 256 characters.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "rotate_every_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Rotation reminder in days (`0` clears it): `secret.rotation_due` once the current version is older."
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The new value; may be left out when only metadata changes."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SecretDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SecretOut"
+          },
+          {
+            "type": "object",
+            "required": [
+              "history"
+            ],
+            "properties": {
+              "history": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SecretVersionOut"
+                },
+                "description": "Newest first. Values are never returned."
+              }
+            }
+          }
+        ]
+      },
+      "SecretIssue": {
+        "type": "object",
         "required": [
-          "value"
+          "agent",
+          "version",
+          "issued_at"
         ],
         "properties": {
-          "value": {
+          "agent": {
             "type": "string"
+          },
+          "issued_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
           }
         }
+      },
+      "SecretKind": {
+        "type": "string",
+        "enum": [
+          "opaque",
+          "password",
+          "tls",
+          "ssh_key"
+        ]
       },
       "SecretOut": {
         "type": "object",
         "required": [
           "name",
+          "kind",
+          "description",
+          "labels",
+          "current_version",
+          "versions",
+          "rotation_due",
           "updated_by",
           "updated_at"
         ],
         "properties": {
+          "current_version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version delivered to agents."
+          },
+          "description": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecretKind"
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "name": {
             "type": "string"
+          },
+          "rotate_every_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "rotation_due": {
+            "type": "boolean",
+            "description": "The current version is older than `rotate_every_days`."
           },
           "updated_at": {
             "type": "integer",
@@ -8674,6 +9056,72 @@
           },
           "updated_by": {
             "type": "string"
+          },
+          "versions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Versions kept."
+          }
+        }
+      },
+      "SecretUsage": {
+        "type": "object",
+        "required": [
+          "policies",
+          "acme_issuers",
+          "agents"
+        ],
+        "properties": {
+          "acme_issuers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ACME issuers that use it (EAB key or DNS credentials)."
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretIssue"
+            },
+            "description": "The version each agent received last (after a rollback, an older one), and when."
+          },
+          "policies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Active policies that name the secret (`spec.secrets`) or write it (`copy.content_secret`)."
+          }
+        }
+      },
+      "SecretVersionOut": {
+        "type": "object",
+        "required": [
+          "version",
+          "current",
+          "meta",
+          "created_by",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "current": {
+            "type": "boolean"
+          },
+          "meta": {
+            "description": "Public facts derived at upload (for `tls`: subject, sans, issuer, not_after, sha256)."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

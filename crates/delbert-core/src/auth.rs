@@ -34,11 +34,11 @@ use crate::{
 };
 
 /// Every permission a role may contain (besides `*` and `resource:*`).
-pub const PERMISSIONS: [&str; 38] = [
+pub const PERMISSIONS: [&str; 39] = [
     "tenants:read", "tenants:create", "tenants:delete", "tenants:settings",
     "agents:read", "agents:write", "agents:enroll", "agents:preview", "agents:remediate",
     "policies:read", "policies:write", "policies:approve",
-    "secrets:read", "secrets:write",
+    "secrets:read", "secrets:write", "secrets:rollback",
     "artifacts:read", "artifacts:write",
     "proxies:read", "proxies:write",
     "users:read", "users:write",

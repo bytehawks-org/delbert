@@ -163,13 +163,54 @@ fn copy_attrs(spec: &CopySpec) -> Attrs<'_> {
     Attrs { owner: spec.owner.as_deref(), group: spec.group.as_deref(), mode: spec.mode.as_deref() }
 }
 
-/// Bytes the destination must contain: inline content or a named artifact.
+/// Bytes the destination must contain: inline content, a named artifact or a secret.
 fn copy_desired(spec: &CopySpec, ctx: &Ctx) -> Result<Vec<u8>> {
+    if let Some(name) = &spec.content_secret {
+        let value = ctx.secrets.get(name).ok_or_else(|| anyhow::anyhow!("secret '{name}' was not delivered"))?;
+        return match spec.content_secret_field {
+            None => Ok(value.clone().into_bytes()),
+            Some(field) => secret_part(value, field).map(String::into_bytes),
+        };
+    }
     match (&spec.content, &spec.src) {
         (Some(content), _) => Ok(content.clone().into_bytes()),
         (None, Some(src)) => artifact_bytes(ctx, src),
-        (None, None) => bail!("copy requires 'src' or 'content'"),
+        (None, None) => bail!("copy requires 'src', 'content' or 'content_secret'"),
     }
+}
+
+/// The PEM blocks of a text, in order: (label, block with its BEGIN/END lines and a newline).
+fn pem_blocks(text: &str) -> Vec<(&str, String)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("-----BEGIN ") {
+        let after = &rest[start + 11..];
+        let Some(label_end) = after.find("-----") else { break };
+        let label = &after[..label_end];
+        let end_marker = format!("-----END {label}-----");
+        let Some(end) = rest[start..].find(&end_marker) else { break };
+        let stop = start + end + end_marker.len();
+        out.push((label, format!("{}\n", &rest[start..stop])));
+        rest = &rest[stop..];
+    }
+    out
+}
+
+/// A part of a `tls` secret (a PEM bundle: private key and certificate chain, leaf first).
+pub(crate) fn secret_part(value: &str, field: delbert_policy::SecretField) -> Result<String> {
+    use delbert_policy::SecretField;
+    let blocks = pem_blocks(value);
+    let certs: Vec<&String> = blocks.iter().filter(|(l, _)| *l == "CERTIFICATE").map(|(_, b)| b).collect();
+    let part: String = match field {
+        SecretField::Fullchain => certs.iter().map(|b| b.as_str()).collect(),
+        SecretField::Cert => certs.first().map(|b| b.to_string()).unwrap_or_default(),
+        SecretField::Chain => certs.iter().skip(1).map(|b| b.as_str()).collect(),
+        SecretField::Key => blocks.iter().filter(|(l, _)| l.ends_with("PRIVATE KEY")).map(|(_, b)| b.as_str()).take(1).collect(),
+    };
+    if part.is_empty() && field != SecretField::Chain {
+        bail!("the secret has no {field:?} part (a tls secret holds a private key and certificates in PEM)");
+    }
+    Ok(part)
 }
 
 impl Verb for CopySpec {
@@ -409,6 +450,15 @@ mod tests {
         fs::write(tmp.path().join("artifacts/db.j2"), "password={{ secrets.db }}\n").unwrap();
         let mut ctx = Ctx::new(tmp.path().to_path_buf(), tmp.path().join("artifacts"));
         ctx.secrets.insert("db".into(), "s3cr3t".into());
+        {
+            use delbert_policy::SecretField::*;
+            let bundle = "-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----\n-----BEGIN CERTIFICATE-----\nleaf\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nca\n-----END CERTIFICATE-----\n";
+            assert_eq!(secret_part(bundle, Key).unwrap(), "-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----\n");
+            assert_eq!(secret_part(bundle, Cert).unwrap(), "-----BEGIN CERTIFICATE-----\nleaf\n-----END CERTIFICATE-----\n");
+            assert!(secret_part(bundle, Chain).unwrap().contains("ca") && !secret_part(bundle, Chain).unwrap().contains("leaf"));
+            assert_eq!(secret_part(bundle, Fullchain).unwrap().matches("BEGIN CERTIFICATE").count(), 2);
+            assert!(secret_part("plain", Key).is_err());
+        }
         let spec = template("artifact://db.j2", "/etc/db.conf");
         spec.apply(&ctx).unwrap();
         assert_eq!(fs::read_to_string(tmp.path().join("etc/db.conf")).unwrap(), "password=s3cr3t\n");

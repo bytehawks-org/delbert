@@ -45,7 +45,7 @@ async fn secrets_are_write_only_and_encrypted_for_the_target_agent(pool: PgPool)
     assert!(!list.to_string().contains("hunter2"));
 
     // At rest the value is not readable from the database.
-    let stored: Vec<u8> = sqlx::query_scalar("SELECT ciphertext FROM secrets WHERE name = 'db'").fetch_one(&pool).await.unwrap();
+    let stored: Vec<u8> = sqlx::query_scalar("SELECT ciphertext FROM secret_versions WHERE name = 'db'").fetch_one(&pool).await.unwrap();
     assert!(!String::from_utf8_lossy(&stored).contains("hunter2"));
 
     // The policy names the secret; the effective policy carries it encrypted to each agent.

@@ -298,7 +298,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/secrets/key", get(crate::secrets::key_status))
         .route("/v1/secrets/reseal", post(crate::secrets::reseal))
         .route("/v1/tenants/{tenant}/secrets", get(crate::secrets::list_secrets))
-        .route("/v1/tenants/{tenant}/secrets/{name}", put(crate::secrets::put_secret).delete(crate::secrets::delete_secret))
+        .route("/v1/tenants/{tenant}/secrets/{name}", get(crate::secrets::get_secret).put(crate::secrets::put_secret).delete(crate::secrets::delete_secret))
+        .route("/v1/tenants/{tenant}/secrets/{name}/generate", post(crate::secrets::generate_secret))
+        .route("/v1/tenants/{tenant}/secrets/{name}/rollback", post(crate::secrets::rollback_secret))
+        .route("/v1/tenants/{tenant}/secrets/{name}/usage", get(crate::secrets::secret_usage))
         .route("/v1/tenants/{tenant}/artifacts", get(crate::artifacts::list_artifacts))
         .route(
             "/v1/tenants/{tenant}/artifacts/{name}",
@@ -1016,7 +1019,9 @@ pub async fn issue(st: &AppState, tenant: String, agent: String, actor: &str) ->
 
     // Secrets: decrypt with the Core key, re-encrypt to this agent only. Missing ones are reported.
     let wanted: Vec<String> = compiled.secrets.iter().cloned().collect();
-    let plain = crate::secrets::load(st, tid, &wanted).await?;
+    let current = crate::secrets::load_current(st, tid, &wanted).await?;
+    let versions: std::collections::BTreeMap<String, i64> = current.iter().map(|(k, (_, v))| (k.clone(), *v)).collect();
+    let plain: std::collections::BTreeMap<String, Vec<u8>> = current.into_iter().map(|(k, (v, _))| (k, v)).collect();
     for name in wanted.iter().filter(|n| !plain.contains_key(*n)) {
         compiled.conflicts.push(Conflict { what: format!("secret '{name}'"), resources: vec![], resolution: "missing: not delivered".into() });
     }
@@ -1052,6 +1057,8 @@ pub async fn issue(st: &AppState, tenant: String, agent: String, actor: &str) ->
         )
         .await?;
     }
+    // Which version of each secret this agent got: recorded (and audited) the first time.
+    crate::secrets::record_issues(&mut tx, tid, agent_id, &agent, actor, &versions).await?;
     tx.commit().await?;
 
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);

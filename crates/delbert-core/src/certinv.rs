@@ -142,7 +142,7 @@ pub async fn store(pool: &PgPool, tenant: &str, agent: &str, list: &Value) -> Re
 }
 
 /// The level an expiry has reached: 0 when expired, else the smallest threshold it is within.
-fn level(not_after: i64, now: i64, thresholds: &[i32]) -> Option<i32> {
+pub(crate) fn level(not_after: i64, now: i64, thresholds: &[i32]) -> Option<i32> {
     if not_after <= now {
         return Some(0);
     }
@@ -190,6 +190,12 @@ pub async fn alert_loop(pool: PgPool, thresholds: Vec<i32>) {
             Ok(0) => {}
             Ok(n) => tracing::info!("certificates: {n} expiry alert(s) raised"),
             Err(e) => tracing::warn!("certificate alerts: {e}"),
+        }
+        // Secrets share the thresholds (docs/CERTIFICATES.md part 1).
+        match crate::secrets::alert_once(&pool, &thresholds).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("secrets: {n} expiry or rotation reminder(s) raised"),
+            Err(e) => tracing::warn!("secret alerts: {e}"),
         }
     }
 }

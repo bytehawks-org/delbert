@@ -22,6 +22,7 @@ const ALLOWED: Record<string, RegExp[]> = {
     new RegExp(`^${T}/policies(/validate)?$`),
     new RegExp(`^${T}/policies/${SEG}/versions/\\d+/(submit|approve|reject|activate|rollback)$`),
     new RegExp(`^${T}/enrollment-keys$`),
+    new RegExp(`^${T}/secrets/${SEG}/(generate|rollback)$`),
     new RegExp(`^/v1/(users|roles|sso/providers|tenants|proxies)$`),
     new RegExp(`^${T}/agents$`),
     new RegExp(`^/v1/me/(mfa/(enroll|confirm|disable)|tokens)$`),

@@ -263,10 +263,26 @@ pub struct CopySpec {
     pub src: Option<String>,
     /// Inline content (alternative to `src`).
     pub content: Option<String>,
+    /// A tenant secret as the whole content (alternative to `src` and `content`): the Core seals
+    /// it to the agent; it never appears in diffs or reports.
+    pub content_secret: Option<String>,
+    /// For a `tls` secret, the part to write: `fullchain` (default: leaf and chain), `cert`
+    /// (leaf only), `chain` (without the leaf) or `key`.
+    pub content_secret_field: Option<SecretField>,
     pub dest: String,
     pub owner: Option<String>,
     pub group: Option<String>,
     pub mode: Option<String>,
+}
+
+/// A part of a `tls` secret (a PEM bundle of a private key and its certificate chain).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretField {
+    Fullchain,
+    Cert,
+    Chain,
+    Key,
 }
 
 /// File rendered on the agent from a MiniJinja template artifact.

@@ -1706,10 +1706,62 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["get_secret"];
+        /** @description Requires `secrets:write`. A value makes a new version (the newest 5 are kept, plus the current one); without a value only metadata changes. */
         put: operations["put_secret"];
         post?: never;
+        /** @description Requires `secrets:write`. Deletes every version and the delivery records. */
         delete: operations["delete_secret"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenant}/secrets/{name}/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Requires `secrets:write`. The Core makes a random value as a new version of kind `password`; nobody sees it, policies use it. */
+        post: operations["generate_secret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenant}/secrets/{name}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Requires `secrets:rollback`. Makes a kept version the current one again; agents get it with their next policy. */
+        post: operations["rollback_secret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenant}/secrets/{name}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["secret_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2316,6 +2368,12 @@ export interface components {
              */
             version: number;
         };
+        GenerateBody: {
+            /** @description `alnum` (default), `hex`, `base64url` or `printable` (ASCII without space). */
+            alphabet?: string | null;
+            /** @description 8-256, default 32. */
+            length?: number | null;
+        };
         GlobalSettings: {
             /** @description Changes to global artifacts and variables need approval by a second person (`globals:approve`). */
             approval_required: boolean;
@@ -2646,6 +2704,10 @@ export interface components {
             /** @description `global`, `tenant` or `any`: where the role may be assigned. */
             scope: string;
         };
+        RollbackBody: {
+            /** Format: int64 */
+            version: number;
+        };
         SealedCount: {
             kind: string;
             /** Format: int64 */
@@ -2653,17 +2715,96 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        /** @description A write: a new value (a new version) and/or metadata. Fields left out keep their value. */
         SecretBody: {
-            value: string;
+            description?: string | null;
+            /**
+             * Format: int64
+             * @description Declared expiry, Unix seconds (`0` clears it). Ignored for `tls`: derived from the leaf.
+             */
+            expires_at?: number | null;
+            kind?: null | components["schemas"]["SecretKind"];
+            /** @description At most 20 labels; keys like names, values at most 256 characters. */
+            labels?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Format: int32
+             * @description Rotation reminder in days (`0` clears it): `secret.rotation_due` once the current version is older.
+             */
+            rotate_every_days?: number | null;
+            /** @description The new value; may be left out when only metadata changes. */
+            value?: string | null;
         };
+        SecretDetail: components["schemas"]["SecretOut"] & {
+            /** @description Newest first. Values are never returned. */
+            history: components["schemas"]["SecretVersionOut"][];
+        };
+        SecretIssue: {
+            agent: string;
+            /**
+             * Format: int64
+             * @description Unix seconds.
+             */
+            issued_at: number;
+            /** Format: int64 */
+            version: number;
+        };
+        /** @enum {string} */
+        SecretKind: "opaque" | "password" | "tls" | "ssh_key";
         SecretOut: {
+            /**
+             * Format: int64
+             * @description The version delivered to agents.
+             */
+            current_version: number;
+            description: string;
+            /**
+             * Format: int64
+             * @description Unix seconds.
+             */
+            expires_at?: number | null;
+            kind: components["schemas"]["SecretKind"];
+            labels: {
+                [key: string]: string;
+            };
             name: string;
+            /** Format: int32 */
+            rotate_every_days?: number | null;
+            /** @description The current version is older than `rotate_every_days`. */
+            rotation_due: boolean;
             /**
              * Format: int64
              * @description Unix seconds.
              */
             updated_at: number;
             updated_by: string;
+            /**
+             * Format: int64
+             * @description Versions kept.
+             */
+            versions: number;
+        };
+        SecretUsage: {
+            /** @description ACME issuers that use it (EAB key or DNS credentials). */
+            acme_issuers: string[];
+            /** @description The version each agent received last (after a rollback, an older one), and when. */
+            agents: components["schemas"]["SecretIssue"][];
+            /** @description Active policies that name the secret (`spec.secrets`) or write it (`copy.content_secret`). */
+            policies: string[];
+        };
+        SecretVersionOut: {
+            /**
+             * Format: int64
+             * @description Unix seconds.
+             */
+            created_at: number;
+            created_by: string;
+            current: boolean;
+            /** @description Public facts derived at upload (for `tls`: subject, sans, issuer, not_after, sha256). */
+            meta: unknown;
+            /** Format: int64 */
+            version: number;
         };
         SecretsKeyStatus: {
             /** @description Age recipient (public key) new data is sealed to. */
@@ -6963,13 +7104,42 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Names only; values are never returned */
+            /** @description Metadata only; values are never returned */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["SecretOut"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_secret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Metadata and kept versions; values are never returned */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretDetail"];
                 };
             };
             404: {
@@ -7039,6 +7209,113 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    generate_secret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    rollback_secret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Already the current version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    secret_usage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretUsage"];
+                };
             };
             404: {
                 headers: {
