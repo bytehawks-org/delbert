@@ -20,16 +20,12 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
 use delbert_policy::{CertificateSpec, KeyType};
 use delbert_wire::AcmeIssuer;
-use instant_acme::{
-    Account, AccountCredentials, AuthorizationStatus, ChallengeType, ExternalAccountKey, HttpClient, Identifier, NewAccount, NewOrder, OrderStatus, RetryPolicy,
-};
+use delbert_acme::{AccountCredentials, BoxFuture, Challenges, DnsSolver, Solver, leaf_public_key};
 use rcgen::PublicKeyData;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use x509_parser::prelude::{FromDer, X509Certificate};
 
 use crate::engine::Ctx;
 use crate::fsutil::{Attrs, apply_attrs, attrs_drift, write_atomic};
@@ -129,13 +125,6 @@ fn judge(spec: &CertificateSpec, ctx: &Ctx) -> Vec<String> {
     drift
 }
 
-/// Public key bits of the first certificate of a PEM chain.
-fn leaf_public_key(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let pem = x509_parser::pem::Pem::iter_from_buffer(bytes).filter_map(Result::ok).find(|p| p.label == "CERTIFICATE").ok_or("no CERTIFICATE block")?;
-    let (_, cert) = X509Certificate::from_der(&pem.contents).map_err(|e| format!("not a certificate: {e}"))?;
-    Ok(cert.public_key().subject_public_key.data.to_vec())
-}
-
 impl Verb for CertificateSpec {
     fn check(&self, ctx: &Ctx) -> Result<Check> {
         issuer(self, ctx)?;
@@ -224,112 +213,29 @@ fn order(spec: &CertificateSpec, issuer: &AcmeIssuer, ctx: &Ctx) -> Result<()> {
 
 async fn order_async(spec: &CertificateSpec, issuer: &AcmeIssuer, ctx: &Ctx) -> Result<()> {
     let account = account(issuer, ctx).await?;
-    let identifiers: Vec<Identifier> = spec.domains.iter().map(|d| Identifier::Dns(d.clone())).collect();
-    let mut order = account.new_order(&NewOrder::new(&identifiers)).await.context("new order")?;
-
-    // HTTP-01: the answers by token, served from the webroot or by the agent itself.
-    // DNS-01: the TXT values by name, published through the issuer's DNS settings.
-    let kind = if spec.dns01.is_some() { ChallengeType::Dns01 } else { ChallengeType::Http01 };
-    let mut answers: BTreeMap<String, String> = BTreeMap::new();
-    let mut txt: Vec<(String, String)> = Vec::new();
-    let mut authorizations = order.authorizations();
-    while let Some(authz) = authorizations.next().await {
-        let mut authz = authz.context("authorization")?;
-        match authz.status {
-            AuthorizationStatus::Valid => continue,
-            AuthorizationStatus::Pending => {}
-            other => bail!("authorization is {other:?}"),
-        }
-        let challenge = authz.challenge(kind.clone()).ok_or_else(|| anyhow!("the CA offers no {kind:?} challenge"))?;
-        if spec.dns01.is_some() {
-            txt.push((challenge.identifier().to_string(), challenge.key_authorization().dns_value()));
-        } else {
-            answers.insert(challenge.token.clone(), challenge.key_authorization().as_str().to_string());
-        }
-    }
-    let responder = match (&issuer.dns, spec.dns01.is_some()) {
-        (Some(dns), true) => Responder::Dns(crate::dns01::publish(dns, &ctx.secrets, &txt).await?),
-        _ => Responder::start(spec, ctx, &answers).await?,
+    // DNS-01: TXT records through the issuer's DNS settings; HTTP-01: the agent's own answers.
+    let issued = match (&issuer.dns, spec.dns01.is_some()) {
+        (Some(dns), true) => delbert_acme::order(&account, &spec.domains, algorithm(spec.key_type), &mut DnsSolver::new(dns, &ctx.secrets)).await?,
+        _ => delbert_acme::order(&account, &spec.domains, algorithm(spec.key_type), &mut HttpSolver { spec, ctx, responder: None }).await?,
     };
-    let mut authorizations = order.authorizations();
-    while let Some(authz) = authorizations.next().await {
-        let mut authz = authz.context("authorization")?;
-        if authz.status != AuthorizationStatus::Pending {
-            continue;
-        }
-        if let Some(mut challenge) = authz.challenge(kind.clone()) {
-            challenge.set_ready().await.context("challenge")?;
-        }
-    }
-    let retry = RetryPolicy::new().timeout(Duration::from_secs(120));
-    let status = order.poll_ready(&retry).await;
-    if let Some(note) = responder.stop().await {
-        ctx.notes.lock().expect("notes lock").push(note);
-    }
-    match status.context("waiting for the validation")? {
-        OrderStatus::Ready => {}
-        other => {
-            let problems: Vec<String> = authz_problems(&mut order).await;
-            bail!("the order is {other:?}: {}", if problems.is_empty() { "no detail".to_string() } else { problems.join("; ") });
-        }
-    }
-
-    let key = rcgen::KeyPair::generate_for(algorithm(spec.key_type))?;
-    let mut params = rcgen::CertificateParams::new(spec.domains.clone())?;
-    params.distinguished_name = rcgen::DistinguishedName::new();
-    params.distinguished_name.push(rcgen::DnType::CommonName, spec.domains[0].clone());
-    let csr = params.serialize_request(&key)?;
-    order.finalize_csr(csr.der()).await.context("finalize")?;
-    let chain = order.poll_certificate(&retry).await.context("downloading the certificate")?;
-    crate::tlswatch::parse(chain.as_bytes()).map_err(|e| anyhow!("the CA returned no usable certificate: {e}"))?;
-    if leaf_public_key(chain.as_bytes()).map_err(|e| anyhow!(e))? != key.der_bytes() {
-        bail!("the CA returned a certificate for another key");
-    }
+    ctx.notes.lock().expect("notes lock").extend(issued.notes);
+    crate::tlswatch::parse(issued.chain_pem.as_bytes()).map_err(|e| anyhow!("the CA returned no usable certificate: {e}"))?;
 
     // Key first, then the certificate: a crash in between leaves drift ("key does not match"),
     // never a certificate whose key is gone.
-    write_atomic(ctx, &ctx.path(&spec.key_path), key.serialize_pem().as_bytes(), key_attrs(spec))?;
-    write_atomic(ctx, &ctx.path(&spec.cert_path), chain.as_bytes(), cert_attrs(spec))?;
-    let info = crate::tlswatch::parse(chain.as_bytes()).map_err(|e| anyhow!(e))?;
+    write_atomic(ctx, &ctx.path(&spec.key_path), issued.key_pem.as_bytes(), key_attrs(spec))?;
+    write_atomic(ctx, &ctx.path(&spec.cert_path), issued.chain_pem.as_bytes(), cert_attrs(spec))?;
+    let info = crate::tlswatch::parse(issued.chain_pem.as_bytes()).map_err(|e| anyhow!(e))?;
     ctx.notes.lock().expect("notes lock").push(format!("issued serial {} valid until {}", info.serial, info.not_after));
     Ok(())
 }
 
-async fn authz_problems(order: &mut instant_acme::Order) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut authorizations = order.authorizations();
-    while let Some(Ok(authz)) = authorizations.next().await {
-        for c in &authz.challenges {
-            if let Some(p) = &c.error {
-                out.push(format!("{}: {}", p.r#type.as_deref().unwrap_or("problem"), p.detail.as_deref().unwrap_or("")));
-            }
-        }
-    }
-    out
-}
-
-/// The agent's ACME account at this issuer: restored from `<data_dir>/accounts/`, or registered
-/// (with the External Account Binding when the issuer has one).
-async fn account(issuer: &AcmeIssuer, ctx: &Ctx) -> Result<Account> {
+/// The agent's ACME account at this issuer: kept in `<data_dir>/accounts/`.
+async fn account(issuer: &AcmeIssuer, ctx: &Ctx) -> Result<delbert_acme::Account> {
     let file = (!ctx.data_dir.as_os_str().is_empty()).then(|| account_file(&ctx.data_dir, &issuer.directory));
-    if let Some(saved) = file.as_ref().and_then(|f| fs::read(f).ok()).and_then(|b| serde_json::from_slice::<AccountCredentials>(&b).ok())
-        && let Ok(account) = Account::builder_with_http(http_client(issuer)?).from_credentials(saved).await
-    {
-        return Ok(account);
-    }
-    let eab = match (&issuer.eab_kid, &issuer.eab_secret) {
-        (Some(kid), Some(secret)) => {
-            let value = ctx.secrets.get(secret).ok_or_else(|| anyhow!("the EAB secret '{secret}' was not delivered"))?;
-            Some(ExternalAccountKey::new(kid.clone(), &B64URL.decode(value.trim().trim_end_matches('=')).context("the EAB key must be base64url")?))
-        }
-        _ => None,
-    };
-    let contact: Vec<&str> = issuer.contact.iter().map(String::as_str).collect();
-    let (account, credentials) = Account::builder_with_http(http_client(issuer)?)
-        .create(&NewAccount { contact: &contact, terms_of_service_agreed: true, only_return_existing: false }, issuer.directory.clone(), eab.as_ref())
-        .await
-        .context("registering the ACME account")?;
-    if let Some(f) = file {
+    let saved = file.as_ref().and_then(|f| fs::read(f).ok()).and_then(|b| serde_json::from_slice::<AccountCredentials>(&b).ok());
+    let (account, created) = delbert_acme::account(issuer, &ctx.secrets, saved).await?;
+    if let (Some(f), Some(credentials)) = (file, created) {
         if let Some(dir) = f.parent() {
             delbert_fs::create_private_dir(dir).ok();
         }
@@ -338,35 +244,34 @@ async fn account(issuer: &AcmeIssuer, ctx: &Ctx) -> Result<Account> {
     Ok(account)
 }
 
-/// HTTP for the ACME client through `reqwest`: the system's trust store and proxy settings, or
-/// only the issuer's own CA for a private ACME server.
-struct Http(reqwest::Client);
-
-fn http_client(issuer: &AcmeIssuer) -> Result<Box<dyn HttpClient>> {
-    rustls::crypto::ring::default_provider().install_default().ok();
-    let mut builder = reqwest::Client::builder().connect_timeout(Duration::from_secs(20)).timeout(Duration::from_secs(60));
-    if let Some(pem) = &issuer.ca_pem {
-        builder = builder.tls_certs_only(reqwest::Certificate::from_pem_bundle(pem.as_bytes()).context("issuer CA")?);
-    }
-    Ok(Box::new(Http(builder.build()?)))
+/// HTTP-01 answered by the agent: files under the webroot, or a listener on the port.
+struct HttpSolver<'a> {
+    spec: &'a CertificateSpec,
+    ctx: &'a Ctx,
+    responder: Option<Responder>,
 }
 
-impl HttpClient for Http {
-    fn request(&self, req: http::Request<instant_acme::BodyWrapper<bytes::Bytes>>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<instant_acme::BytesResponse, instant_acme::Error>> + Send>> {
-        let client = self.0.clone();
+impl Solver for HttpSolver<'_> {
+    fn dns01(&self) -> bool {
+        false
+    }
+
+    fn publish(&mut self, challenges: Challenges) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move {
-            use http_body_util::BodyExt;
-            let other = |e: Box<dyn std::error::Error + Send + Sync>| instant_acme::Error::Other(e);
-            let (parts, body) = req.into_parts();
-            let body = body.collect().await.map_err(|e| other(Box::new(e)))?.to_bytes();
-            let response = client.request(parts.method, parts.uri.to_string()).headers(parts.headers).body(body).send().await.map_err(|e| other(Box::new(e)))?;
-            let mut out = http::Response::builder().status(response.status());
-            for (k, v) in response.headers() {
-                out = out.header(k, v);
+            let Challenges::Http01(answers) = challenges else { bail!("HTTP-01 solver asked for DNS-01") };
+            self.responder = Some(Responder::start(self.spec, self.ctx, &answers).await?);
+            Ok(())
+        })
+    }
+
+    fn cleanup(&mut self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move {
+            match self.responder.take() {
+                Some(Responder::Webroot(files)) => files.iter().for_each(|f| drop(fs::remove_file(f))),
+                Some(Responder::Port(task)) => task.abort(),
+                None => {}
             }
-            let bytes = response.bytes().await.map_err(|e| other(Box::new(e)))?;
-            let response = out.body(http_body_util::Full::new(bytes)).map_err(|e| other(Box::new(e)))?;
-            Ok(instant_acme::BytesResponse::from(response))
+            None
         })
     }
 }
@@ -377,8 +282,6 @@ enum Responder {
     Webroot(Vec<PathBuf>),
     /// A listener of the agent's own on the port.
     Port(tokio::task::JoinHandle<()>),
-    /// DNS-01 TXT records.
-    Dns(crate::dns01::Published),
 }
 
 impl Responder {
@@ -409,16 +312,6 @@ impl Responder {
                 tokio::spawn(answer(stream, answers.clone()));
             }
         })))
-    }
-
-    /// Withdraw the answers; `Some(note)` when that failed.
-    async fn stop(self) -> Option<String> {
-        match self {
-            Responder::Webroot(files) => files.iter().for_each(|f| drop(fs::remove_file(f))),
-            Responder::Port(task) => task.abort(),
-            Responder::Dns(published) => return published.cleanup().await,
-        }
-        None
     }
 }
 

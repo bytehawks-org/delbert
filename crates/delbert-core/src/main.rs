@@ -348,6 +348,9 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(delbert_core::siem::retention_loop(state.pool.clone(), days, siem.is_some()));
     }
     tokio::spawn(delbert_core::certinv::alert_loop(state.pool.clone(), state.cert_alert_days.to_vec()));
+    if state.secrets_key.is_some() {
+        tokio::spawn(delbert_core::tls_central::renew_loop(state.clone()));
+    }
     if state.bus.is_some() {
         tokio::spawn(delbert_core::bus::serve(state.clone()));
     }

@@ -17,6 +17,7 @@ export type SecretRow = {
   /** Expired or within 30 days. */
   expiringSoon: boolean;
   rotation_due: boolean;
+  acme_issuer?: string | null;
   updated_by: string;
   updatedLabel: string;
 };
@@ -48,7 +49,10 @@ export function SecretsPanel({ tenant, secrets, canWrite }: { tenant: string; se
       expires_at: expires && kind !== "tls" ? Math.floor(new Date(`${expires}T00:00:00Z`).getTime() / 1000) : undefined,
       rotate_every_days: rotate ? Number(rotate) : undefined,
     };
-    const r = await callCore("PUT", `${base}/${encodeURIComponent(String(data.get("name")))}`, body);
+    const path = `${base}/${encodeURIComponent(String(data.get("name")))}`;
+    // A TLS value goes through import: any key format and certificate order, stored normalized.
+    let r = kind === "tls" && value ? await callCore("POST", `${path}/import`, { pem: value, description: body.description }) : await callCore("PUT", path, body);
+    if (r.ok && kind === "tls" && value && body.rotate_every_days !== undefined) r = await callCore("PUT", path, { rotate_every_days: body.rotate_every_days });
     if (r.ok) {
       form.current?.reset();
       router.refresh();
@@ -84,7 +88,14 @@ export function SecretsPanel({ tenant, secrets, canWrite }: { tenant: string; se
               </Link>
               {s.description && <p className="text-xs text-muted">{s.description}</p>}
             </Cell>
-            <Cell>{t(`kinds.${s.kind as (typeof KINDS)[number]}`)}</Cell>
+            <Cell>
+              {t(`kinds.${s.kind as (typeof KINDS)[number]}`)}
+              {s.acme_issuer && (
+                <span className="ml-2">
+                  <Badge tone="neutral">ACME · {s.acme_issuer}</Badge>
+                </span>
+              )}
+            </Cell>
             <Cell>
               {s.current_version} <span className="text-muted">/ {s.versions}</span>
             </Cell>
@@ -155,6 +166,15 @@ export function SecretsPanel({ tenant, secrets, canWrite }: { tenant: string; se
             </div>
           </form>
           <p className="text-xs text-muted">{t("metadataOnly")}</p>
+          <form action={(data) => router.push(`/tenants/${encodeURIComponent(tenant)}/secrets/${encodeURIComponent(String(data.get("name")))}#acme`)} className="flex flex-wrap items-end gap-3 text-sm">
+            <label className="flex flex-col gap-1">
+              <span className="text-muted">{t("name")}</span>
+              <input name="name" required pattern="[A-Za-z0-9._-]+" className={`${input} w-40`} />
+            </label>
+            <button type="submit" className="rounded-md border border-border px-3 py-1.5 font-medium">
+              {t("acmeNew")}
+            </button>
+          </form>
           <form ref={gen} action={generate} className="flex flex-wrap items-end gap-3 text-sm">
             <label className="flex flex-col gap-1">
               <span className="text-muted">{t("name")}</span>

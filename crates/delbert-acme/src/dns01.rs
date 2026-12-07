@@ -1,6 +1,6 @@
-//! DNS-01 for the `certificate` verb (docs/CERTIFICATES.md part 3): the agent publishes the
-//! `_acme-challenge` TXT records itself, through the issuer's DNS settings, and removes them
-//! after the order.
+//! DNS-01 (docs/CERTIFICATES.md parts 3 and 4), for the agent's `certificate` verb and the Core's
+//! central issuance: the `_acme-challenge` TXT records go through the issuer's DNS settings and
+//! are removed after the order.
 //!
 //! * **RFC 2136** (BIND, Knot, PowerDNS): a dynamic update signed with TSIG (RFC 8945) is sent
 //!   over TCP to the zone's primary server, which is then asked for the records until it serves
@@ -9,7 +9,8 @@
 //!   a subdomain of an acme-dns server; its credentials can only set that subdomain's TXT
 //!   (acme-dns keeps the last two values, so nothing is removed).
 //!
-//! Credentials come as secrets sealed to this agent; nothing is kept on the host.
+//! Credentials come as tenant secrets (sealed to the agent, or read by the Core); nothing is
+//! written to disk.
 
 use std::{collections::BTreeMap, time::Duration};
 

@@ -225,9 +225,13 @@ pub async fn put_acme_issuer(State(st): State<AppState>, Authn(user): Authn, Pat
 
 #[utoipa::path(delete, path = "/v1/tenants/{tenant}/acme-issuers/{name}", tag = "certificates", security(("bearer" = [])),
     description = "Requires `secrets:write`. `certificate` resources that name it are left out of the effective policies (with a conflict); the files on the hosts stay.",
-    params(("tenant" = String, Path), ("name" = String, Path)), responses((status = 204), (status = 404)))]
+    params(("tenant" = String, Path), ("name" = String, Path)), responses((status = 204), (status = 404), (status = 409)))]
 pub async fn delete_acme_issuer(State(st): State<AppState>, Authn(user): Authn, Path((tenant, name)): Path<(String, String)>) -> ApiResult<StatusCode> {
     let tid = user.tenant(&st.pool, &tenant, "secrets:write").await?;
+    let central: Vec<String> = sqlx::query_scalar("SELECT name FROM secret_acme WHERE tenant_id = $1 AND issuer = $2 ORDER BY name").bind(tid).bind(&name).fetch_all(&st.pool).await?;
+    if !central.is_empty() {
+        return Err(ApiError(StatusCode::CONFLICT, format!("the issuer renews the secrets {}: remove their ACME settings first", central.join(", "))));
+    }
     let mut tx = st.pool.begin().await?;
     let n = sqlx::query("DELETE FROM acme_issuers WHERE tenant_id = $1 AND name = $2").bind(tid).bind(&name).execute(&mut *tx).await?.rows_affected();
     if n == 0 {
@@ -256,18 +260,23 @@ pub(crate) fn refusal(issuers: &BTreeMap<String, AcmeIssuer>, r: &Resource) -> O
     let Some(issuer) = issuers.get(&c.issuer) else {
         return Some((what, "missing: not applied".into()));
     };
-    let outside: Vec<&str> = c.domains.iter().filter(|d| !domain_allowed(d, &issuer.allowed_domains)).map(String::as_str).collect();
+    domains_refusal(issuer, &c.domains, c.dns01.is_some()).map(|why| (what, format!("{why}: not applied")))
+}
+
+/// Why `issuer` may not certify `domains` (with DNS-01 when `dns01`), `None` when it may.
+pub(crate) fn domains_refusal(issuer: &AcmeIssuer, domains: &[String], dns01: bool) -> Option<String> {
+    let outside: Vec<&str> = domains.iter().filter(|d| !domain_allowed(d, &issuer.allowed_domains)).map(String::as_str).collect();
     if !outside.is_empty() {
-        return Some((what, format!("outside its allowed_domains ({}): not applied", outside.join(", "))));
+        return Some(format!("outside its allowed_domains ({})", outside.join(", ")));
     }
-    if c.dns01.is_some() {
+    if dns01 {
         match &issuer.dns {
-            None => return Some((what, "no DNS settings for dns01: not applied".into())),
+            None => return Some("no DNS settings for dns01".into()),
             Some(AcmeDns::Rfc2136 { zone, .. }) => {
                 let base = |d: &'_ str| d.strip_prefix("*.").unwrap_or(d).to_string();
-                let outside: Vec<String> = c.domains.iter().map(|d| base(d)).filter(|d| d != zone && !d.ends_with(&format!(".{zone}"))).collect();
+                let outside: Vec<String> = domains.iter().map(|d| base(d)).filter(|d| d != zone && !d.ends_with(&format!(".{zone}"))).collect();
                 if !outside.is_empty() {
-                    return Some((what, format!("outside its DNS zone {zone} ({}): not applied", outside.join(", "))));
+                    return Some(format!("outside its DNS zone {zone} ({})", outside.join(", ")));
                 }
             }
             Some(AcmeDns::AcmeDns { .. }) => {}

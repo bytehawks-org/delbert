@@ -50,6 +50,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 x509-parser = "0.18"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem", "x509-parser"] }
+delbert-acme = { path = "../delbert-acme" }
+p12-keystore = "0.4"
 
 [dev-dependencies]
 age.workspace = true

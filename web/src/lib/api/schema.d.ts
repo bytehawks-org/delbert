@@ -1717,6 +1717,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenant}/secrets/{name}/acme": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Requires `secrets:read`. The ACME settings of a centrally issued `tls` secret and the state of its renewal. */
+        get: operations["get_secret_acme"];
+        /** @description Requires `secrets:write`. The Core orders the certificate (DNS-01 through the issuer's DNS settings) at once and renews it inside the renewal window; each certificate is a new version of the `tls` secret. Audited `secret.acme_set`. */
+        put: operations["put_secret_acme"];
+        post?: never;
+        /** @description Requires `secrets:write`. Stops the central renewal; the secret and its versions stay. */
+        delete: operations["delete_secret_acme"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenant}/secrets/{name}/acme/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Requires `secrets:write`. Orders a new certificate now, whatever the expiry and the backoff (202: the order runs in the background; see `GET .../acme`). */
+        post: operations["renew_secret_acme"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenant}/secrets/{name}/generate": {
         parameters: {
             query?: never;
@@ -1728,6 +1764,23 @@ export interface paths {
         put?: never;
         /** @description Requires `secrets:write`. The Core makes a random value as a new version of kind `password`; nobody sees it, policies use it. */
         post: operations["generate_secret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenant}/secrets/{name}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Requires `secrets:write`. Stores a certificate and its key as a new version of a `tls` secret, normalized (leaf, chain in order, PKCS#8 key). Refused (409) for a secret the Core renews through ACME. */
+        post: operations["import_secret"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2378,6 +2431,16 @@ export interface components {
             /** @description Changes to global artifacts and variables need approval by a second person (`globals:approve`). */
             approval_required: boolean;
         };
+        /** @description A certificate with its key, from elsewhere. Exactly one of `pem` and `pkcs12`. */
+        ImportBody: {
+            description?: string | null;
+            /** @description Password of the PKCS#12 file (empty when none). */
+            password?: string | null;
+            /** @description PEM: one private key (PKCS#8, PKCS#1 RSA or SEC1 EC, unencrypted) and the certificates. */
+            pem?: string | null;
+            /** @description PKCS#12 (`.p12`, `.pfx`), base64. */
+            pkcs12?: string | null;
+        };
         Issued: {
             conflicts: components["schemas"]["Conflict"][];
             /** @description Signed policy (JWS) for the agent. */
@@ -2715,6 +2778,51 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        /** @description What the Core orders for the secret. */
+        SecretAcmeBody: {
+            /** @description 1-100 DNS names inside the issuer's `allowed_domains` (and its zone); the first is the subject. */
+            domains: string[];
+            /** @description An ACME issuer of the tenant with DNS settings. */
+            issuer: string;
+            /** @description `ecdsa-p256` (default) or `ecdsa-p384`. */
+            key_type?: string | null;
+            /**
+             * Format: int32
+             * @description Renew when the certificate expires within this many days (1-180, default 30).
+             */
+            renew_before_days?: number | null;
+        };
+        SecretAcmeOut: {
+            domains: string[];
+            /**
+             * Format: int32
+             * @description Failed orders in a row.
+             */
+            failures: number;
+            issuer: string;
+            key_type: string;
+            last_error?: string | null;
+            /**
+             * Format: int64
+             * @description Unix seconds.
+             */
+            last_issued_at?: number | null;
+            /**
+             * Format: int64
+             * @description Unix seconds: not before (backoff after a failure).
+             */
+            next_attempt: number;
+            /** @description An order is wanted whatever the expiry (new settings, or asked for). */
+            pending: boolean;
+            /** Format: int32 */
+            renew_before_days: number;
+            /**
+             * Format: int64
+             * @description Unix seconds.
+             */
+            updated_at: number;
+            updated_by: string;
+        };
         /** @description A write: a new value (a new version) and/or metadata. Fields left out keep their value. */
         SecretBody: {
             description?: string | null;
@@ -2753,6 +2861,8 @@ export interface components {
         /** @enum {string} */
         SecretKind: "opaque" | "password" | "tls" | "ssh_key";
         SecretOut: {
+            /** @description The ACME issuer that renews it (central issuance), if any. */
+            acme_issuer?: string | null;
             /**
              * Format: int64
              * @description The version delivered to agents.
@@ -5660,6 +5770,12 @@ export interface operations {
                 };
                 content?: never;
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     list_agents: {
@@ -7218,6 +7334,148 @@ export interface operations {
             };
         };
     };
+    get_secret_acme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretAcmeOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_secret_acme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretAcmeBody"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_secret_acme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    renew_secret_acme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     generate_secret: {
         parameters: {
             query?: never;
@@ -7241,6 +7499,54 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    import_secret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

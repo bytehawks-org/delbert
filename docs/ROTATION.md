@@ -75,7 +75,7 @@ The proxy renews its certificate before it expires (less than a third of the lif
 
 ## Secrets key
 
-Tenant secrets, TOTP secrets, SSO client secrets and git tokens are sealed with the Core's age key. To rotate: create a new key (`delbert-pki secrets-key` in a new directory), set `DELBERT_SECRETS_KEY_FILE` to it and `DELBERT_SECRETS_OLD_KEY_FILES` to the previous one(s), restart (everything stays readable; new data uses the new key), then `POST /v1/secrets/reseal` (global `keys:write`) re-seals every value, and `GET /v1/secrets/key` reports how many still need an old key. When that is zero for every kind, remove the old key from the configuration and destroy it. Keep the old key in your backups until the next backup cycle has captured the re-sealed data.
+Tenant secrets, TOTP secrets, SSO client secrets, git tokens and the Core's ACME account keys are sealed with the Core's age key. To rotate: create a new key (`delbert-pki secrets-key` in a new directory), set `DELBERT_SECRETS_KEY_FILE` to it and `DELBERT_SECRETS_OLD_KEY_FILES` to the previous one(s), restart (everything stays readable; new data uses the new key), then `POST /v1/secrets/reseal` (global `keys:write`) re-seals every value, and `GET /v1/secrets/key` reports how many still need an old key. When that is zero for every kind, remove the old key from the configuration and destroy it. Keep the old key in your backups until the next backup cycle has captured the re-sealed data.
 
 ## NATS callout issuer
 

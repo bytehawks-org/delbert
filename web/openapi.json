@@ -3378,6 +3378,9 @@
           },
           "404": {
             "description": ""
+          },
+          "409": {
+            "description": ""
           }
         },
         "security": [
@@ -5776,6 +5779,194 @@
         ]
       }
     },
+    "/v1/tenants/{tenant}/secrets/{name}/acme": {
+      "get": {
+        "tags": [
+          "secrets"
+        ],
+        "description": "Requires `secrets:read`. The ACME settings of a centrally issued `tls` secret and the state of its renewal.",
+        "operationId": "get_secret_acme",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretAcmeOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "secrets"
+        ],
+        "description": "Requires `secrets:write`. The Core orders the certificate (DNS-01 through the issuer's DNS settings) at once and renews it inside the renewal window; each certificate is a new version of the `tls` secret. Audited `secret.acme_set`.",
+        "operationId": "put_secret_acme",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretAcmeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "secrets"
+        ],
+        "description": "Requires `secrets:write`. Stops the central renewal; the secret and its versions stay.",
+        "operationId": "delete_secret_acme",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/secrets/{name}/acme/renew": {
+      "post": {
+        "tags": [
+          "secrets"
+        ],
+        "description": "Requires `secrets:write`. Orders a new certificate now, whatever the expiry and the backoff (202: the order runs in the background; see `GET .../acme`).",
+        "operationId": "renew_secret_acme",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/tenants/{tenant}/secrets/{name}/generate": {
       "post": {
         "tags": [
@@ -5816,6 +6007,65 @@
             "description": ""
           },
           "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/secrets/{name}/import": {
+      "post": {
+        "tags": [
+          "secrets"
+        ],
+        "description": "Requires `secrets:write`. Stores a certificate and its key as a new version of a `tls` secret, normalized (leaf, chain in order, PKCS#8 key). Refused (409) for a secret the Core renews through ACME.",
+        "operationId": "import_secret",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
             "description": ""
           },
           "422": {
@@ -7813,6 +8063,40 @@
           }
         }
       },
+      "ImportBody": {
+        "type": "object",
+        "description": "A certificate with its key, from elsewhere. Exactly one of `pem` and `pkcs12`.",
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Password of the PKCS#12 file (empty when none)."
+          },
+          "pem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "PEM: one private key (PKCS#8, PKCS#1 RSA or SEC1 EC, unencrypted) and the certificates."
+          },
+          "pkcs12": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "PKCS#12 (`.p12`, `.pfx`), base64."
+          }
+        },
+        "additionalProperties": false
+      },
       "Issued": {
         "type": "object",
         "required": [
@@ -8880,6 +9164,111 @@
           }
         }
       },
+      "SecretAcmeBody": {
+        "type": "object",
+        "description": "What the Core orders for the secret.",
+        "required": [
+          "issuer",
+          "domains"
+        ],
+        "properties": {
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "1-100 DNS names inside the issuer's `allowed_domains` (and its zone); the first is the subject."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "An ACME issuer of the tenant with DNS settings."
+          },
+          "key_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`ecdsa-p256` (default) or `ecdsa-p384`."
+          },
+          "renew_before_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Renew when the certificate expires within this many days (1-180, default 30)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SecretAcmeOut": {
+        "type": "object",
+        "required": [
+          "issuer",
+          "domains",
+          "key_type",
+          "renew_before_days",
+          "pending",
+          "next_attempt",
+          "failures",
+          "updated_by",
+          "updated_at"
+        ],
+        "properties": {
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "failures": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Failed orders in a row."
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "key_type": {
+            "type": "string"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_issued_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "next_attempt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds: not before (backoff after a failure)."
+          },
+          "pending": {
+            "type": "boolean",
+            "description": "An order is wanted whatever the expiry (new settings, or asked for)."
+          },
+          "renew_before_days": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "updated_by": {
+            "type": "string"
+          }
+        }
+      },
       "SecretBody": {
         "type": "object",
         "description": "A write: a new value (a new version) and/or metadata. Fields left out keep their value.",
@@ -9007,6 +9396,13 @@
           "updated_at"
         ],
         "properties": {
+          "acme_issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ACME issuer that renews it (central issuance), if any."
+          },
           "current_version": {
             "type": "integer",
             "format": "int64",

@@ -34,7 +34,7 @@ use crate::{
 
 const MAX_SECRET_BYTES: usize = 64 * 1024;
 
-fn unavailable() -> ApiError {
+pub(crate) fn unavailable() -> ApiError {
     ApiError(StatusCode::SERVICE_UNAVAILABLE, "secret store not configured (DELBERT_SECRETS_KEY_FILE)".into())
 }
 
@@ -75,11 +75,12 @@ pub fn open(keys: &SecretsKeys, ciphertext: &[u8]) -> Result<Vec<u8>, ApiError> 
 }
 
 /// Everything the Core seals: (table, key column, sealed column).
-const SEALED: [(&str, &str, &str); 4] = [
+const SEALED: [(&str, &str, &str); 5] = [
     ("secret_versions", "tenant_id::text || '/' || name || '/' || version::text", "ciphertext"),
     ("users", "id::text", "totp_secret"),
     ("sso_providers", "id::text", "client_secret"),
     ("content_sources", "id::text", "auth_token"),
+    ("acme_accounts", "tenant_id::text || '/' || issuer || '/' || directory", "credentials"),
 ];
 
 #[derive(Serialize, ToSchema)]
@@ -228,6 +229,8 @@ pub struct SecretOut {
     pub updated_by: String,
     /// Unix seconds.
     pub updated_at: i64,
+    /// The ACME issuer that renews it (central issuance), if any.
+    pub acme_issuer: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -324,7 +327,7 @@ fn check_meta(body: &SecretBody) -> ApiResult<()> {
 
 /// Store `body` (and its value as a new version, if any), in `tx`. Returns whether the value
 /// changed (agents get a new policy).
-async fn write(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, keys: &SecretsKeys, tid: Uuid, actor: &str, name: &str, body: &SecretBody) -> ApiResult<bool> {
+pub(crate) async fn write(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, keys: &SecretsKeys, tid: Uuid, actor: &str, name: &str, body: &SecretBody) -> ApiResult<bool> {
     let existing: Option<(String, i64)> = sqlx::query_as("SELECT kind, current_version FROM secrets WHERE tenant_id = $1 AND name = $2 FOR UPDATE").bind(tid).bind(name).fetch_optional(&mut **tx).await?;
     let kind = body.kind.or(existing.as_ref().map(|(k, _)| SecretKind::parse(k))).unwrap_or(SecretKind::Opaque);
     if body.value.is_none() && (existing.is_none() || existing.as_ref().is_some_and(|(k, _)| *k != kind.as_str())) {
@@ -498,17 +501,18 @@ pub async fn rollback_secret(State(st): State<AppState>, Authn(user): Authn, Pat
     Ok(StatusCode::NO_CONTENT)
 }
 
-type SecretRow = (String, String, String, sqlx::types::Json<BTreeMap<String, String>>, i64, i64, Option<i64>, Option<i32>, bool, String, i64);
+type SecretRow = (String, String, String, sqlx::types::Json<BTreeMap<String, String>>, i64, i64, Option<i64>, Option<i32>, bool, String, i64, Option<String>);
 const SECRET_COLUMNS: &str = "s.name, s.kind, s.description, s.labels, s.current_version, \
     (SELECT count(*) FROM secret_versions v WHERE v.tenant_id = s.tenant_id AND v.name = s.name), \
     (EXTRACT(EPOCH FROM s.expires_at))::bigint, s.rotate_every_days, \
     COALESCE((SELECT v.created_at + make_interval(days => s.rotate_every_days) < now() FROM secret_versions v \
         WHERE v.tenant_id = s.tenant_id AND v.name = s.name AND v.version = s.current_version), false), \
-    s.updated_by, (EXTRACT(EPOCH FROM s.updated_at))::bigint";
+    s.updated_by, (EXTRACT(EPOCH FROM s.updated_at))::bigint, \
+    (SELECT a.issuer FROM secret_acme a WHERE a.tenant_id = s.tenant_id AND a.name = s.name)";
 
 fn secret_out(r: SecretRow) -> SecretOut {
-    let (name, kind, description, labels, current_version, versions, expires_at, rotate_every_days, rotation_due, updated_by, updated_at) = r;
-    SecretOut { name, kind: SecretKind::parse(&kind), description, labels: labels.0, current_version, versions, expires_at, rotate_every_days, rotation_due, updated_by, updated_at }
+    let (name, kind, description, labels, current_version, versions, expires_at, rotate_every_days, rotation_due, updated_by, updated_at, acme_issuer) = r;
+    SecretOut { name, kind: SecretKind::parse(&kind), description, labels: labels.0, current_version, versions, expires_at, rotate_every_days, rotation_due, updated_by, updated_at, acme_issuer }
 }
 
 #[utoipa::path(get, path = "/v1/tenants/{tenant}/secrets", tag = "secrets", security(("bearer" = [])),
@@ -600,7 +604,9 @@ pub async fn delete_secret(State(st): State<AppState>, Authn(user): Authn, Path(
     let tid = user.tenant(&st.pool, &tenant, "secrets:write").await?;
     let mut tx = st.pool.begin().await?;
     let n = sqlx::query("DELETE FROM secrets WHERE tenant_id = $1 AND name = $2").bind(tid).bind(&name).execute(&mut *tx).await?.rows_affected();
-    if n == 0 {
+    // ACME settings may exist before the first issuance made the secret.
+    let acme = sqlx::query("DELETE FROM secret_acme WHERE tenant_id = $1 AND name = $2").bind(tid).bind(&name).execute(&mut *tx).await?.rows_affected();
+    if n + acme == 0 {
         return Err(ApiError(StatusCode::NOT_FOUND, "secret not found".into()));
     }
     audit::append(&mut tx, &NewEvent { tenant_id: Some(tid), actor: &user.username, action: "secret.delete", target: Some(&name), outcome: "ok", details: json!({}) }).await?;

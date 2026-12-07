@@ -1,0 +1,27 @@
+[package]
+name = "delbert-acme"
+description = "Delbert ACME client: account, order with HTTP-01 or DNS-01 (RFC 2136, acme-dns), shared by the agent and the Core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+delbert-wire = { path = "../delbert-wire" }
+x509-parser = "0.18"
+instant-acme = { version = "0.8.6", default-features = false, features = ["ring"] }
+http = "1"
+http-body-util = "0.1"
+bytes = "1"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
+hickory-proto = { version = "0.26", default-features = false, features = ["std", "dnssec-ring"] }

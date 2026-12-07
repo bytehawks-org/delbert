@@ -84,7 +84,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p delbert-fs -p delbert-policy -p delbert-wire -p delbert-pki
+      - run: cargo test -p delbert-fs -p delbert-acme -p delbert-policy -p delbert-wire -p delbert-pki
       - run: cargo build --release --locked -p delbert-agent
       - name: Smoke test
         shell: pwsh

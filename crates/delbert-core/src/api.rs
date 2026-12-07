@@ -302,6 +302,9 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tenants/{tenant}/secrets/{name}/generate", post(crate::secrets::generate_secret))
         .route("/v1/tenants/{tenant}/secrets/{name}/rollback", post(crate::secrets::rollback_secret))
         .route("/v1/tenants/{tenant}/secrets/{name}/usage", get(crate::secrets::secret_usage))
+        .route("/v1/tenants/{tenant}/secrets/{name}/import", post(crate::tls_central::import_secret))
+        .route("/v1/tenants/{tenant}/secrets/{name}/acme", get(crate::tls_central::get_secret_acme).put(crate::tls_central::put_secret_acme).delete(crate::tls_central::delete_secret_acme))
+        .route("/v1/tenants/{tenant}/secrets/{name}/acme/renew", post(crate::tls_central::renew_secret_acme))
         .route("/v1/tenants/{tenant}/artifacts", get(crate::artifacts::list_artifacts))
         .route(
             "/v1/tenants/{tenant}/artifacts/{name}",

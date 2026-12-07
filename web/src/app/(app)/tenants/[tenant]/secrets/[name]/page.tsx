@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { SecretRollback } from "@/components/secret-rollback";
+import { SecretAcme, SecretImport } from "@/components/secret-tls";
 import { Badge, Card, Cell, PageHeader, Row, Table } from "@/components/ui";
 import { core } from "@/lib/core";
 import { stamp, unwrap } from "@/lib/data";
@@ -23,9 +24,37 @@ export default async function Secret({ params }: Props) {
   const { me, token } = await requireMe();
   const t = await getTranslations("secrets");
   const p = { params: { path: { tenant, name } } };
-  const [detail, usage] = [unwrap(await core(token).GET("/v1/tenants/{tenant}/secrets/{name}", p)), unwrap(await core(token).GET("/v1/tenants/{tenant}/secrets/{name}/usage", p))];
-  if (!detail) notFound();
+  const api = core(token);
+  const [detail, usage, acme, issuers] = await Promise.all([
+    api.GET("/v1/tenants/{tenant}/secrets/{name}", p).then(unwrap),
+    api.GET("/v1/tenants/{tenant}/secrets/{name}/usage", p).then(unwrap),
+    api.GET("/v1/tenants/{tenant}/secrets/{name}/acme", p).then(unwrap),
+    api.GET("/v1/tenants/{tenant}/acme-issuers", { params: { path: { tenant } } }).then(unwrap),
+  ]);
+  // Central issuance: the settings exist before the first certificate made the secret.
+  if (!detail && !acme) notFound();
   const canRollback = can(me, "secrets:rollback", tenant);
+  const canWrite = can(me, "secrets:write", tenant);
+  const tls = !detail || detail.kind === "tls";
+  const acmeCard = tls && (acme || canWrite) && (
+    <Card id="acme" title={t("acme")}>
+      <SecretAcme
+        tenant={tenant}
+        name={name}
+        canWrite={canWrite}
+        issuers={(issuers ?? []).filter((i) => i.dns).map((i) => i.name)}
+        settings={acme ? { ...acme, nextLabel: stamp(acme.next_attempt), issuedLabel: acme.last_issued_at ? stamp(acme.last_issued_at) : null } : null}
+      />
+    </Card>
+  );
+  if (!detail) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title={name} back={{ href: `/tenants/${encodeURIComponent(tenant)}#secrets`, label: tenant }} />
+        {acmeCard}
+      </div>
+    );
+  }
   const meta = (m: unknown) => {
     const x = (m ?? {}) as { subject?: string; sans?: string[]; not_after?: number };
     return x.not_after ? `${x.sans?.join(", ") || x.subject} · ${t("validUntil", { date: stamp(x.not_after) })}` : "—";
@@ -78,6 +107,12 @@ export default async function Secret({ params }: Props) {
           ))}
         </Table>
       </Card>
+      {acmeCard}
+      {tls && canWrite && !acme && (
+        <Card id="import" title={t("import")}>
+          <SecretImport tenant={tenant} name={name} />
+        </Card>
+      )}
       {usage && (
         <Card id="usage" title={t("usage")}>
           <p className="mb-2 text-sm">

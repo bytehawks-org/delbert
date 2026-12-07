@@ -6,7 +6,6 @@
 
 pub mod accounts;
 pub mod acme;
-pub mod dns01;
 pub mod command;
 pub mod containers;
 pub mod cron;

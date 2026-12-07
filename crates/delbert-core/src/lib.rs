@@ -10,6 +10,7 @@ pub mod artifacts;
 pub mod audit;
 pub mod blobs;
 pub mod acme_issuers;
+pub mod tls_central;
 pub mod certinv;
 pub mod audit_api;
 pub mod auth;
