@@ -16,6 +16,7 @@ ca_file = "/etc/delbert/keys/ca.pem"
 client_cert_file = "/etc/delbert/keys/core-nats.pem"
 client_key_file = "/etc/delbert/keys/core-nats.key"
 issuer_seed_file = "/etc/delbert/keys/nats-issuer.seed"
+xkey_seed_file = "/etc/delbert/keys/nats-xkey.seed"
 public_url = "tls://delbert.example.com:4222"         # CHANGE: how agents reach NATS
 
 [pki]

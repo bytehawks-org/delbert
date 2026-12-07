@@ -1,8 +1,8 @@
 # The Delbert Core. Secrets expected in the namespace (see docs/install.md):
 #   delbert-pki      : ca.pem, ca.key, core.pem, core.key, core-nats.pem, core-nats.key,
-#                      secrets.key, nats-issuer.seed, k1.key
+#                      secrets.key, nats-issuer.seed, nats-xkey.seed, k1.key
 #   delbert-core-env : DATABASE_URL, DATABASE_MIGRATE_URL, DELBERT_BOOTSTRAP_ADMIN_PASSWORD,
-#                      NATS_AUTH_USER, NATS_AUTH_PASSWORD
+#                      NATS_AUTH_USER, NATS_AUTH_PASSWORD, NATS_SYSTEM_USER, NATS_SYSTEM_PASSWORD
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -22,6 +22,7 @@ data:
     client_cert_file = "/etc/delbert/pki/core-nats.pem"
     client_key_file = "/etc/delbert/pki/core-nats.key"
     issuer_seed_file = "/etc/delbert/pki/nats-issuer.seed"
+    xkey_seed_file = "/etc/delbert/pki/nats-xkey.seed"
     public_url = "tls://nats.example.com:4222"           # CHANGE: how agents reach NATS
 
     [pki]

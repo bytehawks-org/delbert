@@ -24,6 +24,8 @@ services:
     environment:
       NATS_AUTH_PASSWORD: e2e-callout-auth-password
       NATS_ISSUER_PUBLIC: ${E2E_NATS_ISSUER_PUBLIC}   # export E2E_NATS_ISSUER_PUBLIC=$(cat dev/pki/nats-issuer.pub)
+      NATS_XKEY_PUBLIC: ${E2E_NATS_XKEY_PUBLIC}       # export E2E_NATS_XKEY_PUBLIC=$(cat dev/pki/nats-xkey.pub)
+      NATS_SYSTEM_PASSWORD: e2e-system-password
     volumes:
       - ./deploy/dev/nats-callout.conf:/etc/nats/nats.conf:ro,Z
       - ./dev/pki:/certs:ro,Z
@@ -70,6 +72,10 @@ services:
       NATS_AUTH_USER: auth
       NATS_AUTH_PASSWORD: e2e-callout-auth-password
       DELBERT_NATS_ISSUER_SEED_FILE: /pki/${E2E_ISSUER:-nats-issuer}.seed
+      DELBERT_NATS_XKEY_SEED_FILE: /pki/nats-xkey.seed
+      # System account user: a deleted agent's connection is closed at once.
+      NATS_SYSTEM_USER: sys
+      NATS_SYSTEM_PASSWORD: e2e-system-password
       DELBERT_NATS_ACCOUNT: APP
       DELBERT_NATS_SESSION_SECS: "60"      # short on purpose: revocation is visible within a minute
       DELBERT_AGENT_CERT_DAYS: "1"

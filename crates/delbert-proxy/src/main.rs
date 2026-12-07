@@ -74,6 +74,10 @@ struct RunArgs {
     /// How long a connection to the site's NATS lives before being authorized again.
     #[arg(long, env = "DELBERT_LOCAL_SESSION_SECS", default_value_t = 900)]
     session_secs: i64,
+    /// Curve key (seed file) matching `xkey` in the site NATS' `auth_callout` block: requests and
+    /// responses of the callout are then encrypted.
+    #[arg(long, env = "DELBERT_LOCAL_XKEY_SEED_FILE")]
+    local_xkey_seed_file: Option<std::path::PathBuf>,
     /// Renew the certificate when less than this many seconds remain (default: a third of its lifetime).
     #[arg(long, env = "DELBERT_RENEW_BEFORE_SECS")]
     renew_before_secs: Option<i64>,
@@ -112,7 +116,14 @@ async fn run(a: RunArgs) -> Result<()> {
         .connect(&a.local_nats_url)
         .await
         .context("connecting the callout service to the site's NATS")?;
-    let callout = Callout { issuer: id.local_issuer()?, account: a.local_account.clone(), session_secs: a.session_secs };
+    let xkey = match &a.local_xkey_seed_file {
+        Some(file) => {
+            let seed = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+            Some(nkeys::XKey::from_seed(seed.trim()).map_err(|e| anyhow::anyhow!("invalid xkey seed in {}: {e}", file.display()))?)
+        }
+        None => None,
+    };
+    let callout = Callout::new(id.local_issuer()?, a.local_account.clone(), a.session_secs).with_xkey(xkey);
     let decider_list = allow.clone();
     delbert_natsauth::start(auth_client, Arc::new(callout), move |cert| {
         let list = decider_list.clone();

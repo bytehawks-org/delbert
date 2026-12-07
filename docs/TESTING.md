@@ -51,8 +51,8 @@ delbert-pki --dir dev/pki issue-server nats --dns nats --dns localhost
 delbert-pki --dir dev/pki issue-server core --dns core --dns localhost
 delbert-pki --dir dev/pki issue-client core-nats
 delbert-pki --dir dev/pki secrets-key
-delbert-pki --dir dev/pki nats-issuer         # key of the NATS authorization callout
-export E2E_NATS_ISSUER_PUBLIC=$(cat dev/pki/nats-issuer.pub)
+delbert-pki --dir dev/pki nats-issuer         # keys of the NATS authorization callout (issuer, xkey)
+export E2E_NATS_ISSUER_PUBLIC=$(cat dev/pki/nats-issuer.pub) E2E_NATS_XKEY_PUBLIC=$(cat dev/pki/nats-xkey.pub)
 delbert-sign keygen k1 --dir dev            # policy signing key (dev/k1.key)
 
 # 2. images and server side

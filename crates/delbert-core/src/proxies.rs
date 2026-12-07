@@ -65,6 +65,8 @@ async fn proxy_proven(state: &AppState, site: &str, kind: &str, body: &Value, pr
     if authn::check(&key, kind, "proxy", site, body, proof, now()).is_ok() {
         if previous.is_some() {
             let _ = sqlx::query("UPDATE proxies SET previous_public_key = NULL WHERE id = $1").bind(id).execute(&state.pool).await;
+            // The renewal is confirmed: connections still made with the old certificate end now.
+            crate::bus_auth::revoke(state, format!("proxy:{site}"), Some(key.clone()));
         }
     } else {
         authn::check(previous.as_deref()?, kind, "proxy", site, body, proof, now()).ok()?;
@@ -173,6 +175,7 @@ pub async fn delete_proxy(State(st): State<AppState>, Authn(user): Authn, Path(n
     }
     audit::append(&mut tx, &NewEvent { tenant_id: None, actor: &user.username, action: "proxy.delete", target: Some(&name), outcome: "ok", details: json!({}) }).await?;
     tx.commit().await?;
+    crate::bus_auth::revoke(&st, format!("proxy:{name}"), None);
     Ok(StatusCode::NO_CONTENT)
 }
 

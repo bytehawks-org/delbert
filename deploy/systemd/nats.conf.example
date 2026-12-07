@@ -1,7 +1,9 @@
 # NATS server for Delbert (nats-server 2.10+ with JetStream): mutual TLS with the Delbert CA and
-# the authorization callout answered by the Core. Replace the two CHANGE values:
-#   password : the same as NATS_AUTH_PASSWORD in /etc/delbert/core.env
-#   issuer   : the content of /etc/delbert/keys/nats-issuer.pub
+# the authorization callout answered by the Core. Replace the CHANGE values:
+#   password of "auth" : the same as NATS_AUTH_PASSWORD in /etc/delbert/core.env
+#   password of "sys"  : the same as NATS_SYSTEM_PASSWORD in /etc/delbert/core.env
+#   issuer             : the content of /etc/delbert/keys/nats-issuer.pub
+#   xkey               : the content of /etc/delbert/keys/nats-xkey.pub
 # The nats-server user must be able to read nats.pem, nats.key and ca.pem.
 port: 4222
 
@@ -14,15 +16,19 @@ tls {
 
 accounts {
   AUTH { users: [ { user: "auth", password: "CHANGE" } ] }
+  SYS { users: [ { user: "sys", password: "CHANGE" } ] }
   APP { jetstream: enabled }
 }
+
+system_account: SYS
 
 jetstream { store_dir: "/var/lib/nats" }
 
 authorization {
   auth_callout {
     issuer: "CHANGE"
-    auth_users: [ auth ]
+    auth_users: [ auth, sys ]
     account: AUTH
+    xkey: "CHANGE"
   }
 }

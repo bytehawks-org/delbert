@@ -19,6 +19,8 @@ JSON over HTTP, served by `delbert-core` (Axum). Interactive documentation: `/sw
 | `DELBERT_SECRETS_KEY_FILE` | age identity that seals tenant secrets at rest (`delbert-pki secrets-key`); without it the secret store is disabled |
 | `NATS_CA_FILE`, `NATS_CLIENT_CERT_FILE`, `NATS_CLIENT_KEY_FILE` | mTLS towards NATS (client certificate from `delbert-pki issue-client core-nats`) |
 | `DELBERT_NATS_ISSUER_SEED_FILE`, `NATS_AUTH_USER`, `NATS_AUTH_PASSWORD` | Enable the NATS authorization callout (seed from `delbert-pki nats-issuer`; the Core's callout service connects with this static user) |
+| `DELBERT_NATS_XKEY_SEED_FILE` | Curve key of the callout (`delbert-pki nats-issuer` or `bootstrap` writes `nats-xkey.seed`/`.pub`; the public key goes into `xkey` of the NATS `auth_callout` block). Requests and responses are then encrypted, and a plain request is ignored. Without it a warning at start |
+| `NATS_SYSTEM_USER`, `NATS_SYSTEM_PASSWORD` | A user of the NATS system account (listed in `auth_users`): deleting an agent or a proxy, or confirming a renewal (the previous key is retired), closes that identity's open connections at once (`$SYS.REQ.SERVER.<id>.KICK`). Without it they end at session expiry |
 | `DELBERT_NATS_ACCOUNT`, `DELBERT_NATS_SESSION_SECS` | NATS account the clients are placed in (default `APP`) and how long a connection may live before it must be authorized again (default 900) |
 | `DELBERT_PUBLIC_NATS_URL` | NATS URL handed to agents at enrollment |
 | `DELBERT_ARTIFACT_STORE` | Where artifact content lives: `local` (default; directory `DELBERT_ARTIFACT_DIR`, default `./data/artifacts`, `/var/lib/delbert-core/artifacts` in the image) or `s3` (any S3-compatible service, e.g. Garage). PostgreSQL only keeps metadata |

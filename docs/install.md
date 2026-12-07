@@ -61,6 +61,7 @@ podman run --rm -v "$PWD/keys":/keys:Z ghcr.io/bytehawks-org/delbert-tools:<vers
 | `secrets.key` | seals tenant secrets at rest | stored secrets are unreadable and must be entered again |
 | `k1.key` | signs policies | agents refuse everything until rotated ([ROTATION.md](ROTATION.md)) |
 | `nats-issuer.seed` | NATS authorization callout | NATS must be reconfigured with a new issuer |
+| `nats-xkey.seed` | encrypts the callout's requests and responses (`xkey`) | run `bootstrap` again (it makes a new one) and restart NATS and the Core |
 | `ca.pem` | the CA certificate (public) | given to every agent, out of band |
 
 **Back them up offline** (see [Backup](#backup-and-restore)). Never put `ca.key`, `secrets.key` or `k1.key` in an image, a config repository or a ConfigMap. The single steps (`init`, `issue-server`, ...) still exist for rotations: [ROTATION.md](ROTATION.md).
@@ -129,8 +130,8 @@ sudo dpkg -i delbert-tools_*.deb delbert-core_*.deb      # sudo rpm -i --nosigna
 
 # 1. keys (readable by the service account only)
 sudo delbert-pki --dir /etc/delbert/keys bootstrap --core-dns delbert.example.com --nats-dns delbert.example.com
-sudo chgrp delbert /etc/delbert/keys/*.key /etc/delbert/keys/nats-issuer.seed
-sudo chmod 0640 /etc/delbert/keys/*.key /etc/delbert/keys/nats-issuer.seed
+sudo chgrp delbert /etc/delbert/keys/*.key /etc/delbert/keys/*.seed
+sudo chmod 0640 /etc/delbert/keys/*.key /etc/delbert/keys/*.seed
 
 # 2. PostgreSQL roles (see below), then NATS from /usr/share/doc/delbert-core/nats.conf.example
 # 3. settings: addresses in core.toml, secrets in core.env (0640 root:delbert)
@@ -357,7 +358,8 @@ State on 2026-11-15. "CI" means the workflow on `main` (run 19, all jobs green);
 - `delbert-core --check-config` first; the Core logs the reason it refuses to start.
 - An agent that cannot enroll: wrong CA file, the Core name is not in the certificate's `--core-dns` list, key expired or used up (the audit trail has `agent.enroll` outcomes).
 - Policies do not arrive: the agents list shows `effective_version` against `reported_version`; check the agent's journal (Windows: `C:\ProgramData\Delbert\logs\agent.log`) and that NATS is reachable at `nats.public_url`.
-- Every login or agent is refused after a NATS change: the callout issuer public key in NATS must match `nats-issuer.seed` of the Core.
+- Every login or agent is refused after a NATS change: the callout issuer public key in NATS must match `nats-issuer.seed` of the Core, and its `xkey` must match `nats-xkey.seed` (the Core logs "cannot decrypt an authorization request" otherwise).
+- A deleted agent keeps its NATS connection until the session expires (15 minutes by default): the Core has no system account user (`NATS_SYSTEM_USER`/`NATS_SYSTEM_PASSWORD`, the `sys` user of the NATS `SYS` account, listed in `auth_users`).
 - "multi-factor authentication is required": administrators must enroll MFA before using the API (`POST /v1/me/mfa/enroll`, or the profile page of the UI).
 - Disk usage while building: use `CARGO_INCREMENTAL=0` and a named target volume ([TESTING.md](TESTING.md)).
 

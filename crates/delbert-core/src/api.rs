@@ -34,6 +34,8 @@ pub struct AppState {
     pub strategies: Arc<Vec<Strategy>>,
     /// Message bus for notifications; `None` runs the Core without NATS.
     pub bus: Option<crate::bus::Bus>,
+    /// Closes the NATS connections of revoked agents and proxies (with the callout only).
+    pub revoker: Option<Arc<crate::bus_auth::Revoker>>,
     /// Serve `/openapi.json` and `/swagger-ui`.
     pub docs: bool,
     /// Core key that seals tenant secrets at rest; `None` disables the secret store.
@@ -696,6 +698,7 @@ pub async fn delete_agent(State(st): State<AppState>, Authn(user): Authn, Path((
     }
     audit::append(&mut tx, &NewEvent { tenant_id: Some(tid), actor: &user.username, action: "agent.delete", target: Some(&agent), outcome: "ok", details: json!({}) }).await?;
     tx.commit().await?;
+    crate::bus_auth::revoke(&st, format!("agent:{tenant}/{agent}"), None);
     if let (Some(bus), Some(site)) = (&st.bus, site) {
         bus.notify_proxy(&site).await; // the site stops serving it
     }

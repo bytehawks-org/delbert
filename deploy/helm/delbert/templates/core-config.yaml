@@ -24,6 +24,7 @@ data:
     client_cert_file = "/etc/delbert/pki/core-nats.pem"
     client_key_file = "/etc/delbert/pki/core-nats.key"
     issuer_seed_file = "/etc/delbert/pki/nats-issuer.seed"
+    xkey_seed_file = "/etc/delbert/pki/nats-xkey.seed"
     public_url = {{ .Values.nats.publicUrl | quote }}
 
     [pki]

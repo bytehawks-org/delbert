@@ -28,7 +28,7 @@ tools delbert-pki --dir /dev-data/pki issue-server nats --dns nats --dns localho
 tools delbert-pki --dir /dev-data/pki issue-server core --dns core --dns localhost
 tools delbert-pki --dir /dev-data/pki issue-client core-nats                 # the Core's identity towards NATS
 tools delbert-pki --dir /dev-data/pki secrets-key                            # seals stored secrets
-tools delbert-pki --dir /dev-data/pki nats-issuer                            # key of the NATS authorization callout
+tools delbert-pki --dir /dev-data/pki nats-issuer                            # keys of the NATS authorization callout (issuer, xkey)
 tools delbert-sign keygen k1 --dir /dev-data                                 # policy signing key
 chmod a+r dev/pki/* dev/k1.key                                               # development only: the containers run as other users
 ```
@@ -36,7 +36,7 @@ chmod a+r dev/pki/* dev/k1.key                                               # d
 ## 3. Start the Core
 
 ```sh
-export E2E_NATS_ISSUER_PUBLIC=$(cat dev/pki/nats-issuer.pub)
+export E2E_NATS_ISSUER_PUBLIC=$(cat dev/pki/nats-issuer.pub) E2E_NATS_XKEY_PUBLIC=$(cat dev/pki/nats-xkey.pub)
 podman compose -f compose.e2e.yaml up -d --no-build postgres nats core web
 curl --cacert dev/pki/ca.pem https://localhost:8080/healthz        # {"status":"ok"}
 ```
@@ -107,7 +107,7 @@ Every change is an append-only, hash-chained event; `GET /v1/audit/export` produ
 ## 8. Clean up
 
 ```sh
-export E2E_NATS_ISSUER_PUBLIC=x
+export E2E_NATS_ISSUER_PUBLIC=x E2E_NATS_XKEY_PUBLIC=x
 podman compose -f compose.e2e.yaml down -v
 rm -rf dev settings.conf.j2 q2.yaml
 ```

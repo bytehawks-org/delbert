@@ -82,6 +82,7 @@ if [ ! -f .env ]; then
         echo "POSTGRES_PASSWORD=$(random_hex 24)"
         echo "POSTGRES_RT_PASSWORD=$(random_hex 24)"
         echo "NATS_AUTH_PASSWORD=$(random_hex 24)"
+        echo "NATS_SYSTEM_PASSWORD=$(random_hex 24)"
         echo "# First start only: the password of the user \"admin\". Change it after the first login,"
         echo "# enable MFA, then empty this line."
         echo "DELBERT_BOOTSTRAP_ADMIN_PASSWORD=$ADMIN_PASSWORD"
@@ -92,6 +93,8 @@ else
     # An upgrade: only the image tag and registry may change.
     [ -z "$VERSION" ] || sed -i "s|^DELBERT_VERSION=.*|DELBERT_VERSION=$VERSION|" .env
     [ -z "$REGISTRY" ] || sed -i "s|^DELBERT_REGISTRY=.*|DELBERT_REGISTRY=$REGISTRY|" .env
+    # Added in a later version: the NATS system account user (closes revoked connections).
+    grep -q '^NATS_SYSTEM_PASSWORD=' .env || echo "NATS_SYSTEM_PASSWORD=$(random_hex 24)" >>.env
 fi
 
 SERVICES="postgres nats core"

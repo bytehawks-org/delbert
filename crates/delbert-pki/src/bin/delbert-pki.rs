@@ -37,7 +37,8 @@ enum Cmd {
         #[arg(long, default_value_t = 365)]
         days: i64,
     },
-    /// Generate the NATS authorization-callout issuer (nats-issuer.seed 0600, nats-issuer.pub).
+    /// Generate the NATS authorization-callout issuer (nats-issuer.seed 0600, nats-issuer.pub) and,
+    /// when missing, the callout's curve key for encrypted requests (nats-xkey.seed 0600, nats-xkey.pub).
     NatsIssuer,
     /// Generate the Core's secrets key (age identity) at <dir>/secrets.key, mode 0600.
     SecretsKey,
@@ -96,6 +97,9 @@ fn main() -> anyhow::Result<()> {
             let pair = nkeys::KeyPair::new_account();
             write(&cli.dir.join("nats-issuer.seed"), &pair.seed()?, true)?;
             write(&cli.dir.join("nats-issuer.pub"), &pair.public_key(), false)?;
+            if !cli.dir.join("nats-xkey.seed").exists() {
+                nats_xkey(&cli.dir)?;
+            }
         }
         Cmd::SecretsKey => {
             use age::secrecy::ExposeSecret;
@@ -142,14 +146,27 @@ fn main() -> anyhow::Result<()> {
                 write(&cli.dir.join("nats-issuer.seed"), &pair.seed()?, true)?;
                 write(&cli.dir.join("nats-issuer.pub"), &pair.public_key(), false)?;
             }
+            if missing("nats-xkey.seed") && missing("nats-xkey.pub") {
+                nats_xkey(&cli.dir)?;
+            }
             // Same format as `delbert-sign keygen k1`.
             if missing("k1.key") && missing("k1.pub") {
                 let signing = ed25519_dalek::SigningKey::generate(&mut rand_core::OsRng);
                 write(&cli.dir.join("k1.key"), &B64.encode(signing.to_bytes()), true)?;
                 write(&cli.dir.join("k1.pub"), &B64.encode(signing.verifying_key().to_bytes()), false)?;
             }
-            println!("ready: back up {} offline (ca.key, secrets.key, k1.key and nats-issuer.seed cannot be recreated)", cli.dir.display());
+            println!("ready: back up {} offline (ca.key, secrets.key, k1.key and nats-issuer.seed cannot be recreated; nats-xkey.seed can)", cli.dir.display());
         }
     }
     Ok(())
 }
+
+/// The callout's curve key (`xkey` in the NATS `auth_callout` block): a new one only costs a
+/// restart of NATS and the Core, nothing has to be re-issued.
+fn nats_xkey(dir: &Path) -> anyhow::Result<()> {
+    let xkey = nkeys::XKey::new();
+    write(&dir.join("nats-xkey.seed"), &xkey.seed().map_err(|e| anyhow::anyhow!("{e}"))?, true)?;
+    write(&dir.join("nats-xkey.pub"), &xkey.public_key(), false)?;
+    Ok(())
+}
+

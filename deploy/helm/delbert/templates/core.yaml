@@ -65,6 +65,10 @@ spec:
               valueFrom: { secretKeyRef: { name: {{ include "delbert.envSecret" . }}, key: NATS_AUTH_USER } }
             - name: NATS_AUTH_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ include "delbert.envSecret" . }}, key: NATS_AUTH_PASSWORD } }
+            - name: NATS_SYSTEM_USER
+              valueFrom: { secretKeyRef: { name: {{ include "delbert.envSecret" . }}, key: NATS_SYSTEM_USER } }
+            - name: NATS_SYSTEM_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ include "delbert.envSecret" . }}, key: NATS_SYSTEM_PASSWORD } }
             - name: DELBERT_BOOTSTRAP_ADMIN_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ include "delbert.envSecret" . }}, key: DELBERT_BOOTSTRAP_ADMIN_PASSWORD } }
             {{- with .Values.core.extraEnv }}

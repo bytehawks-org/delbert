@@ -23,6 +23,7 @@ ca_file = "/etc/delbert/ca.pem"
 client_cert_file = "/etc/delbert/core-nats.pem"
 client_key_file = "/etc/delbert/core-nats.key"
 issuer_seed_file = "/etc/delbert/nats-issuer.seed"
+xkey_seed_file = "/etc/delbert/nats-xkey.seed"     # encrypted callout (xkey in the NATS auth_callout block)
 public_url = "tls://nats.example.com:4222"
 session_secs = 900
 

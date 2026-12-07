@@ -38,6 +38,7 @@ pub struct Bus {
 }
 
 /// Files for TLS with client authentication.
+#[derive(Clone)]
 pub struct BusTls {
     pub ca: PathBuf,
     pub cert: PathBuf,
@@ -263,6 +264,8 @@ pub(crate) async fn proven_at(state: &AppState, kind: &str, tenant: &str, agent:
     if authn::check(&current, kind, tenant, agent, body, proof, at).is_ok() {
         if previous.is_some() {
             let _ = sqlx::query("UPDATE agents SET previous_public_key = NULL WHERE public_key = $1 AND previous_public_key IS NOT NULL").bind(&current).execute(&state.pool).await;
+            // The renewal is confirmed: connections still made with the old certificate end now.
+            crate::bus_auth::revoke(state, format!("agent:{tenant}/{agent}"), Some(current.clone()));
         }
         return true;
     }

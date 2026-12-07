@@ -105,6 +105,7 @@ async fn main() -> anyhow::Result<()> {
     let pool = PgPoolOptions::new().max_connections(5).connect(&database_url).await?;
     delbert_core::auth::bootstrap_admin(&pool, var("DELBERT_BOOTSTRAP_ADMIN_PASSWORD").as_deref()).await?;
 
+    let mut revoker = None;
     let bus = match var("NATS_URL") {
         Some(url) => {
             // Authorization callout: the Core answers NATS' questions about who may do what.
@@ -117,12 +118,32 @@ async fn main() -> anyhow::Result<()> {
                     (Some(ca), Some(cert), Some(key)) => Some(BusTls { ca: ca.into(), cert: cert.into(), key: key.into() }),
                     _ => None,
                 };
-                let auth_bus = Bus::connect(&url, Some(credentials), tls).await.context("connecting the callout service to NATS")?;
-                let callout = delbert_core::bus_auth::Callout {
-                    issuer,
-                    account: var("DELBERT_NATS_ACCOUNT").unwrap_or_else(|| "APP".into()),
-                    session_secs: var("DELBERT_NATS_SESSION_SECS").map(|v| v.parse()).transpose().context("DELBERT_NATS_SESSION_SECS")?.unwrap_or(900),
+                let auth_bus = Bus::connect(&url, Some(credentials), tls.clone()).await.context("connecting the callout service to NATS")?;
+                let xkey = match var("DELBERT_NATS_XKEY_SEED_FILE") {
+                    Some(file) => {
+                        let seed = fs::read_to_string(&file).with_context(|| format!("reading {file}"))?;
+                        Some(nkeys::XKey::from_seed(seed.trim()).map_err(|e| anyhow::anyhow!("invalid xkey seed in {file}: {e}"))?)
+                    }
+                    None => {
+                        tracing::warn!("DELBERT_NATS_XKEY_SEED_FILE not set: authorization requests and responses cross the callout account unencrypted");
+                        None
+                    }
                 };
+                let callout = delbert_core::bus_auth::Callout::new(
+                    issuer,
+                    var("DELBERT_NATS_ACCOUNT").unwrap_or_else(|| "APP".into()),
+                    var("DELBERT_NATS_SESSION_SECS").map(|v| v.parse()).transpose().context("DELBERT_NATS_SESSION_SECS")?.unwrap_or(900),
+                )
+                .with_xkey(xkey);
+                // A connection of the server's system account closes revoked identities at once.
+                let system = match var("NATS_SYSTEM_USER").zip(var("NATS_SYSTEM_PASSWORD")) {
+                    Some(credentials) => Some(Bus::connect(&url, Some(credentials), tls.clone()).await.context("connecting to NATS as the system account user")?.client().clone()),
+                    None => {
+                        tracing::warn!("NATS_SYSTEM_USER not set: a revoked agent or proxy keeps an open NATS connection until its session expires");
+                        None
+                    }
+                };
+                revoker = Some(Arc::new(delbert_core::bus_auth::Revoker { sessions: callout.sessions.clone(), system }));
                 delbert_core::bus_auth::start(pool.clone(), auth_bus.client().clone(), Arc::new(callout)).await?;
             } else {
                 tracing::warn!("DELBERT_NATS_ISSUER_SEED_FILE not set: no authorization callout, NATS does not restrict subjects per agent");
@@ -260,7 +281,7 @@ async fn main() -> anyhow::Result<()> {
         ca_remove: ca_rotation.retire.clone(),
         renew_issued_before: ca_rotation.renew_issued_before,
     });
-    let state = AppState { pool, signer, trust, ca_rotation, published_keys, audit_keys, audit_signer, audit_anchor_file: var("DELBERT_AUDIT_ANCHOR_FILE").map(Into::into), ttl_secs, strategies: Arc::new(strategies), bus, docs: var("DELBERT_API_DOCS").as_deref() != Some("false"), secrets_key, pki, agent_cert_days, public_nats_url: var("DELBERT_PUBLIC_NATS_URL"), approval_default: var("DELBERT_APPROVAL_DEFAULT").as_deref() == Some("true"), blobs, content: delbert_core::api::ContentConfig {
+    let state = AppState { pool, revoker, signer, trust, ca_rotation, published_keys, audit_keys, audit_signer, audit_anchor_file: var("DELBERT_AUDIT_ANCHOR_FILE").map(Into::into), ttl_secs, strategies: Arc::new(strategies), bus, docs: var("DELBERT_API_DOCS").as_deref() != Some("false"), secrets_key, pki, agent_cert_days, public_nats_url: var("DELBERT_PUBLIC_NATS_URL"), approval_default: var("DELBERT_APPROVAL_DEFAULT").as_deref() == Some("true"), blobs, content: delbert_core::api::ContentConfig {
         dir: var("DELBERT_CONTENT_DIR").unwrap_or_else(|| "./data/content".into()).into(),
         allow_tenant_git: var("DELBERT_CONTENT_ALLOW_TENANT_GIT").as_deref() == Some("true"),
         allow_file: var("DELBERT_CONTENT_ALLOW_FILE").as_deref() == Some("true"),

@@ -44,9 +44,10 @@ services:
     image: docker.io/library/nats:2-alpine
     # The callout issuer's public key is read from the keys volume.
     entrypoint: ["/bin/sh", "-c"]
-    command: ['NATS_ISSUER_PUBLIC="$$(cat /keys/nats-issuer.pub)" exec nats-server -c /etc/nats/nats.conf']
+    command: ['NATS_ISSUER_PUBLIC="$$(cat /keys/nats-issuer.pub)" NATS_XKEY_PUBLIC="$$(cat /keys/nats-xkey.pub)" exec nats-server -c /etc/nats/nats.conf']
     environment:
       NATS_AUTH_PASSWORD: ${NATS_AUTH_PASSWORD}
+      NATS_SYSTEM_PASSWORD: ${NATS_SYSTEM_PASSWORD}
     volumes:
       - ./nats.conf:/etc/nats/nats.conf:ro,Z
       - keys:/keys:ro
@@ -88,6 +89,9 @@ services:
       NATS_AUTH_USER: auth
       NATS_AUTH_PASSWORD: ${NATS_AUTH_PASSWORD}
       DELBERT_NATS_ISSUER_SEED_FILE: /keys/nats-issuer.seed
+      DELBERT_NATS_XKEY_SEED_FILE: /keys/nats-xkey.seed
+      NATS_SYSTEM_USER: sys
+      NATS_SYSTEM_PASSWORD: ${NATS_SYSTEM_PASSWORD}
       DELBERT_PUBLIC_NATS_URL: tls://${DELBERT_HOST}:${DELBERT_NATS_PORT:-4222}
     volumes:
       - keys:/keys:ro

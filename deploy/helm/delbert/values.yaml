@@ -24,7 +24,7 @@ imagePullSecrets: []
 pki:
   # Secret with the files written by `delbert-pki bootstrap` (ca.pem, ca.key, core.pem, core.key,
   # core-nats.pem, core-nats.key, nats.pem, nats.key, secrets.key, nats-issuer.seed,
-  # nats-issuer.pub, k1.key).
+  # nats-issuer.pub, nats-xkey.seed, nats-xkey.pub, k1.key).
   existingSecret: delbert-pki
 
 core:
