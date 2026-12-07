@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { ArtifactUpload } from "@/components/artifact-upload";
+import { ChangeRequests } from "@/components/change-requests";
 import { EnrollmentKeys } from "@/components/enrollment-keys";
 import { SecretsPanel } from "@/components/secrets-panel";
 import { VariablesPanel } from "@/components/variables-panel";
@@ -29,7 +30,7 @@ export default async function Tenant({ params }: Props) {
   const tAgents = await getTranslations("agentAdmin");
   const api = core(token);
   const p = { params: { path: { tenant } } };
-  const [agents, policies, artifacts, secrets, keys, assignments, settings, roles, variables] = await Promise.all([
+  const [agents, policies, artifacts, secrets, keys, assignments, settings, roles, variables, changes] = await Promise.all([
     unwrapAll((after) => api.GET("/v1/tenants/{tenant}/agents", { params: { path: { tenant }, query: { limit: PAGE, after } } })),
     unwrapAll((after) => api.GET("/v1/tenants/{tenant}/policies", { params: { path: { tenant }, query: { limit: PAGE, after } } })),
     api.GET("/v1/tenants/{tenant}/artifacts", p),
@@ -39,9 +40,10 @@ export default async function Tenant({ params }: Props) {
     api.GET("/v1/tenants/{tenant}/settings", p),
     api.GET("/v1/roles"),
     api.GET("/v1/tenants/{tenant}/variables", p),
+    api.GET("/v1/tenants/{tenant}/changes", { params: { path: { tenant }, query: { limit: 50 } } }),
   ]);
   const [a, pol, art, sec, ek] = [agents, policies, unwrap(artifacts), unwrap(secrets), unwrap(keys)];
-  const [asg, cfg, rl, vars] = [unwrap(assignments), unwrap(settings), unwrap(roles), unwrap(variables)];
+  const [asg, cfg, rl, vars, chg] = [unwrap(assignments), unwrap(settings), unwrap(roles), unwrap(variables), unwrap(changes)];
   const now = Math.floor(Date.now() / 1000);
   const denied = <Notice>{t("denied")}</Notice>;
 
@@ -130,6 +132,11 @@ export default async function Tenant({ params }: Props) {
       {vars && (
         <Card id="variables" title={t("variables")}>
           <VariablesPanel tenant={tenant} variables={vars} canWrite={can(me, "policies:write", tenant)} />
+        </Card>
+      )}
+      {chg && (cfg?.approval_required || chg.length > 0) && (
+        <Card id="changes" title={t("changes")}>
+          <ChangeRequests base={`/v1/tenants/${encodeURIComponent(tenant)}/changes`} changes={chg} me={me.username} canApprove={can(me, "policies:approve", tenant)} />
         </Card>
       )}
       {canGlobal(me, "tenants:delete") && (

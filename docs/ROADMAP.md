@@ -42,7 +42,7 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Per-action audit events from agents (changed/failed resources, applied/rejected policies; spool, proxy queue, idempotent, hash-chained) | complete | 2026-10-24 |
 | Audit events carry the subject, the drift found and the duration (drift correction readable in the trail) | complete | 2026-10-24 |
 | Global (platform-owned) artifacts inherited by tenants (tenant first, then platform; `globals:*`; agents move when a shared file changes) | complete | 2026-10-24 |
-| Four-eyes approval for changes to shared artifacts and to variables (today authenticated, authorized and audited, but live at once) | to-do | 2026-10-24 |
+| Four-eyes approval for changes to artifacts and variables, tenant and global (change requests: submit, approve applies, reject, withdraw; migration `0030`) | complete | 2026-12-07 |
 | Template variables and constants: layers shared, tenant, group, agent; locked constants; resolved by the Core into the signed policy; "render for agent" preview | complete | 2026-10-24 |
 | Variables: a save (and the editor's dry run) warns about `vars.x` that a targeted agent would not have; a warning, not a refusal | complete | 2026-11-15 |
 | Variables: inline `copy.content` is not templated; warnings do not cover `secrets.x` and facts | to-do | 2026-11-15 |
@@ -150,7 +150,7 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Artifacts: lifecycle with Garage in compose and Kubernetes manifests | to-do | 2026-10-23 |
 | Auth hardening: cookie sessions + CSRF, TOTP MFA, login throttling (migration `0013`) | complete | 2026-10-23 |
 | Auth: scoped API tokens (migration `0014`) | complete | 2026-10-23 |
-| Auth: service accounts (users of kind `service` without password) | to-do | 2026-10-23 |
+| Auth: service accounts (users of kind `service` without password or login; tokens issued by an administrator) | complete | 2026-12-07 |
 | Auth: SSO via OIDC (authorization code + PKCE, group to (role, scope) mapping, break-glass; verified with Keycloak) | complete | 2026-10-23 |
 | Auth: SSO with Entra ID verified against a real tenant; groups overage; SAML; LDAP/AD | to-do | 2026-10-23 |
 | SSO: assignments show their source (manual / sso:<provider>) in the API and the UI | to-do | 2026-10-23 |

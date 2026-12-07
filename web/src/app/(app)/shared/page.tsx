@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { ArtifactUpload } from "@/components/artifact-upload";
+import { ChangeRequests, GlobalApproval } from "@/components/change-requests";
 import { VariablesPanel } from "@/components/variables-panel";
 import { Card, Cell, Notice, PageHeader, Row, Table } from "@/components/ui";
 import { core } from "@/lib/core";
@@ -18,7 +19,12 @@ export default async function Shared() {
   const t = await getTranslations("shared");
   const tTenants = await getTranslations("tenants");
   const api = core(token);
-  const [artifacts, variables] = [unwrap(await api.GET("/v1/globals/artifacts")), unwrap(await api.GET("/v1/globals/variables"))];
+  const [artifacts, variables, settings, changes] = [
+    unwrap(await api.GET("/v1/globals/artifacts")),
+    unwrap(await api.GET("/v1/globals/variables")),
+    unwrap(await api.GET("/v1/globals/settings")),
+    unwrap(await api.GET("/v1/globals/changes", { params: { query: { limit: 50 } } })),
+  ];
   if (!artifacts || !variables) return <Notice>{t("denied")}</Notice>;
   const canWrite = canGlobal(me, "globals:write");
   return (
@@ -41,6 +47,14 @@ export default async function Shared() {
       <Card id="shared-variables" title={t("variables")}>
         <VariablesPanel variables={variables} canWrite={canWrite} />
       </Card>
+      {settings && changes && (
+        <Card id="shared-changes" title={t("changes")}>
+          <div className="space-y-3">
+            <GlobalApproval value={settings.approval_required} canChange={canWrite} />
+            <ChangeRequests base="/v1/globals/changes" changes={changes} me={me.username} canApprove={canGlobal(me, "globals:approve")} />
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

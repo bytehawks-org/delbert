@@ -12,7 +12,12 @@ const SEG = "[A-Za-z0-9._~%-]+";
 const T = `/v1/tenants/${SEG}`;
 const ALLOWED: Record<string, RegExp[]> = {
   // Reading a repository for the editor: the file list and one file at a time.
-  GET: [new RegExp(`^/v1/content/sources/${SEG}/(files|file)$`)],
+  GET: [
+    new RegExp(`^/v1/content/sources/${SEG}/(files|file)$`),
+    // Reviewing a change request: the proposed artifact. Tokens of a service account.
+    new RegExp(`^(${T}|/v1/globals)/changes/\\d+/content$`),
+    new RegExp(`^/v1/users/${SEG}/tokens$`),
+  ],
   POST: [
     new RegExp(`^${T}/policies(/validate)?$`),
     new RegExp(`^${T}/policies/${SEG}/versions/\\d+/(submit|approve|reject|activate|rollback)$`),
@@ -23,8 +28,10 @@ const ALLOWED: Record<string, RegExp[]> = {
     new RegExp(`^/v1/sso/providers/${SEG}/test$`),
     new RegExp(`^/v1/content/sources(/${SEG}/sync)?$`),
     new RegExp(`^/v1/content/sources/${SEG}/(validate|commits)$`),
+    new RegExp(`^(${T}|/v1/globals)/changes/\\d+/(approve|reject|withdraw)$`),
+    new RegExp(`^/v1/users/${SEG}/tokens$`),
   ],
-  PUT: [new RegExp(`^${T}/(settings|assignments/${SEG})$`), new RegExp(`^${T}/secrets/${SEG}$`), new RegExp(`^${T}/(artifacts|variables)/${SEG}$`), new RegExp(`^/v1/globals/(artifacts|variables)/${SEG}$`), new RegExp(`^/v1/(users|roles|sso/providers|content/sources)/${SEG}$`), new RegExp(`^${T}/agents/${SEG}$`)],
+  PUT: [new RegExp(`^${T}/(settings|assignments/${SEG})$`), new RegExp(`^${T}/secrets/${SEG}$`), new RegExp(`^${T}/(artifacts|variables)/${SEG}$`), new RegExp(`^/v1/globals/(artifacts|variables)/${SEG}$`), new RegExp(`^/v1/globals/settings$`), new RegExp(`^/v1/(users|roles|sso/providers|content/sources)/${SEG}$`), new RegExp(`^${T}/agents/${SEG}$`)],
   DELETE: [
     new RegExp(`^${T}/enrollment-keys/${SEG}$`),
     new RegExp(`^${T}/(secrets|variables)/${SEG}$`),
@@ -33,6 +40,7 @@ const ALLOWED: Record<string, RegExp[]> = {
     new RegExp(`^${T}/agents/${SEG}$`),
     new RegExp(`^/v1/users/${SEG}/(mfa|sessions)$`),
     new RegExp(`^/v1/me/(tokens|sessions)/${SEG}$`),
+    new RegExp(`^/v1/users/${SEG}/tokens/${SEG}$`),
   ],
 };
 

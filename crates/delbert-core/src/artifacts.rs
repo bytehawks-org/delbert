@@ -54,12 +54,26 @@ pub const GLOBAL_TENANT: sqlx::types::Uuid = sqlx::types::Uuid::nil();
 #[utoipa::path(put, path = "/v1/tenants/{tenant}/artifacts/{name}", tag = "artifacts", security(("bearer" = [])),
     request_body(content = Vec<u8>, content_type = "application/octet-stream"),
     params(("tenant" = String, Path), ("name" = String, Path)),
-    responses((status = 201, description = "New version", body = ArtifactOut), (status = 200, description = "Same content as the latest version", body = ArtifactOut), (status = 413), (status = 422)))]
-pub async fn put_artifact(State(st): State<AppState>, Authn(user): Authn, Path((tenant, name)): Path<(String, String)>, body: Bytes) -> ApiResult<(StatusCode, Json<ArtifactOut>)> {
+    responses((status = 201, description = "New version", body = ArtifactOut), (status = 200, description = "Same content as the latest version", body = ArtifactOut),
+        (status = 202, description = "The tenant requires approval: a change request was submitted", body = crate::changes::ChangeRequestOut), (status = 413), (status = 422)))]
+pub async fn put_artifact(State(st): State<AppState>, Authn(user): Authn, Path((tenant, name)): Path<(String, String)>, body: Bytes) -> ApiResult<Response> {
     let tid = user.tenant(&st.pool, &tenant, "artifacts:write").await?;
     crate::content::ensure_unowned(&st.pool, tid, "artifact", &name).await?;
+    if crate::changes::tenant_approval(&st, tid).await? {
+        check_name(&name, "artifact")?;
+        if body.len() > MAX_ARTIFACT_BYTES {
+            return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "artifact too large (64 MiB at most)".into()));
+        }
+        let sha: Vec<u8> = Sha256::digest(&body).to_vec();
+        let size = body.len() as i64;
+        if let Some(version) = same_as_latest(&st, Some(tid), &name, &sha).await? {
+            return Ok((StatusCode::OK, Json(ArtifactOut { name, version, size, sha256: hex(&sha), origin: "tenant".into(), shadows_global: false })).into_response());
+        }
+        st.blobs.put(tid, &hex(&sha), body).await.map_err(blob_error)?;
+        return crate::changes::submit(&st, &user.username, Some(tid), "artifact", "put", &name, "", "", json!({ "sha256": hex(&sha), "size": size })).await;
+    }
     let (status, out) = store_artifact(&st, tid, &tenant, &name, body, &user.username).await?;
-    Ok((status, Json(out)))
+    Ok((status, Json(out)).into_response())
 }
 
 /// Store a new immutable artifact version (a no-op for identical content). Shared by the API and
@@ -71,33 +85,74 @@ pub(crate) async fn store_artifact(st: &AppState, tid: sqlx::types::Uuid, tenant
     }
     let name = name.to_owned();
     let sha: Vec<u8> = Sha256::digest(&body).to_vec();
-
+    let size = body.len() as i64;
+    let out = |version: i64| ArtifactOut { name: name.clone(), version, size, sha256: hex(&sha), origin: "tenant".into(), shadows_global: false };
+    if let Some(version) = same_as_latest(st, Some(tid), &name, &sha).await? {
+        return Ok((StatusCode::OK, out(version)));
+    }
+    // Content first: an object without a row is harmless (and the same hash is idempotent),
+    // a row without its object would break downloads.
+    st.blobs.put(tid, &hex(&sha), body).await.map_err(blob_error)?;
     let mut tx = st.pool.begin().await?;
+    let (status, version) = insert_version(&mut tx, Some(tid), &name, &sha, size, actor).await?;
+    tx.commit().await?;
+    if status == StatusCode::CREATED {
+        crate::api::notify_tenant(st, tenant, tid).await;
+    }
+    Ok((status, out(version)))
+}
+
+/// The latest version when it already has this content (an upload is then a no-op).
+pub(crate) async fn same_as_latest(st: &AppState, tid: Option<sqlx::types::Uuid>, name: &str, sha: &[u8]) -> ApiResult<Option<i64>> {
+    let latest: Option<(i64, Vec<u8>)> = match tid {
+        Some(t) => sqlx::query_as("SELECT version, sha256 FROM artifacts WHERE tenant_id = $1 AND name = $2 ORDER BY version DESC LIMIT 1").bind(t).bind(name).fetch_optional(&st.pool).await?,
+        None => sqlx::query_as("SELECT version, sha256 FROM global_artifacts WHERE name = $1 ORDER BY version DESC LIMIT 1").bind(name).fetch_optional(&st.pool).await?,
+    };
+    Ok(latest.filter(|(_, s)| s == sha).map(|(v, _)| v))
+}
+
+/// Record a new version of an artifact whose content is already in the object store, under the
+/// tenant (`Some`) or globally (`None`), and audit it. `200` with the latest version when the
+/// content is the same, `201` with the new one otherwise. Used by uploads and by approved
+/// change requests (`changes.rs`).
+pub(crate) async fn insert_version(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tid: Option<sqlx::types::Uuid>,
+    name: &str,
+    sha: &[u8],
+    size: i64,
+    actor: &str,
+) -> ApiResult<(StatusCode, i64)> {
     // Serialize uploads of the same name.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))").bind(format!("{tid}/{name}")).execute(&mut *tx).await?;
-    let latest: Option<(i64, Vec<u8>)> = sqlx::query_as("SELECT version, sha256 FROM artifacts WHERE tenant_id = $1 AND name = $2 ORDER BY version DESC LIMIT 1").bind(tid).bind(&name).fetch_optional(&mut *tx).await?;
+    let lock = match tid {
+        Some(t) => format!("{t}/{name}"),
+        None => format!("global/{name}"),
+    };
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))").bind(lock).execute(&mut **tx).await?;
+    let latest: Option<(i64, Vec<u8>)> = match tid {
+        Some(t) => sqlx::query_as("SELECT version, sha256 FROM artifacts WHERE tenant_id = $1 AND name = $2 ORDER BY version DESC LIMIT 1").bind(t).bind(name).fetch_optional(&mut **tx).await?,
+        None => sqlx::query_as("SELECT version, sha256 FROM global_artifacts WHERE name = $1 ORDER BY version DESC LIMIT 1").bind(name).fetch_optional(&mut **tx).await?,
+    };
     if let Some((version, latest_sha)) = &latest {
-        if *latest_sha == sha {
-            return Ok((StatusCode::OK, ArtifactOut { name, version: *version, size: body.len() as i64, sha256: hex(&sha), origin: "tenant".into(), shadows_global: false }));
+        if latest_sha == sha {
+            return Ok((StatusCode::OK, *version));
         }
     }
     let version = latest.map_or(1, |(v, _)| v + 1);
-    // Content first: an object without a row is harmless (and the same hash is idempotent),
-    // a row without its object would break downloads.
-    st.blobs.put(tid, &hex(&sha), body.clone()).await.map_err(blob_error)?;
-    sqlx::query("INSERT INTO artifacts (tenant_id, name, version, sha256, size, created_by) VALUES ($1, $2, $3, $4, $5, $6)")
-        .bind(tid)
-        .bind(&name)
-        .bind(version)
-        .bind(&sha)
-        .bind(body.len() as i64)
-        .bind(actor)
-        .execute(&mut *tx)
-        .await?;
-    audit::append(&mut tx, &NewEvent { tenant_id: Some(tid), actor: actor, action: "artifact.upload", target: Some(&name), outcome: "ok", details: json!({ "version": version, "size": body.len(), "sha256": hex(&sha) }) }).await?;
-    tx.commit().await?;
-    crate::api::notify_tenant(st, tenant, tid).await;
-    Ok((StatusCode::CREATED, ArtifactOut { name, version, size: body.len() as i64, sha256: hex(&sha), origin: "tenant".into(), shadows_global: false }))
+    match tid {
+        Some(t) => sqlx::query("INSERT INTO artifacts (tenant_id, name, version, sha256, size, created_by) VALUES ($1, $2, $3, $4, $5, $6)").bind(t),
+        None => sqlx::query("INSERT INTO global_artifacts (name, version, sha256, size, created_by) VALUES ($1, $2, $3, $4, $5)"),
+    }
+    .bind(name)
+    .bind(version)
+    .bind(sha)
+    .bind(size)
+    .bind(actor)
+    .execute(&mut **tx)
+    .await?;
+    let action = if tid.is_some() { "artifact.upload" } else { "artifact.global.upload" };
+    audit::append(tx, &NewEvent { tenant_id: tid, actor, action, target: Some(name), outcome: "ok", details: json!({ "version": version, "size": size, "sha256": hex(sha) }) }).await?;
+    Ok((StatusCode::CREATED, version))
 }
 
 #[utoipa::path(get, path = "/v1/tenants/{tenant}/artifacts", tag = "artifacts", security(("bearer" = [])),
@@ -146,38 +201,31 @@ pub async fn catalog(st: &AppState, tenant_id: sqlx::types::Uuid) -> Result<std:
 #[utoipa::path(put, path = "/v1/globals/artifacts/{name}", tag = "artifacts", security(("bearer" = [])),
     request_body(content = Vec<u8>, content_type = "application/octet-stream"),
     params(("name" = String, Path)),
-    responses((status = 201, description = "New version", body = ArtifactOut), (status = 200, description = "Same content as the latest version", body = ArtifactOut), (status = 413), (status = 422)))]
-pub async fn put_global_artifact(State(st): State<AppState>, Authn(user): Authn, Path(name): Path<String>, body: Bytes) -> ApiResult<(StatusCode, Json<ArtifactOut>)> {
+    responses((status = 201, description = "New version", body = ArtifactOut), (status = 200, description = "Same content as the latest version", body = ArtifactOut),
+        (status = 202, description = "Changes to globals need approval: a change request was submitted", body = crate::changes::ChangeRequestOut), (status = 413), (status = 422)))]
+pub async fn put_global_artifact(State(st): State<AppState>, Authn(user): Authn, Path(name): Path<String>, body: Bytes) -> ApiResult<Response> {
     user.require_global("globals:write")?;
     check_name(&name, "artifact")?;
     if body.len() > MAX_ARTIFACT_BYTES {
         return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "artifact too large (64 MiB at most)".into()));
     }
     let sha: Vec<u8> = Sha256::digest(&body).to_vec();
-    let out = |version: i64| ArtifactOut { name: name.clone(), version, size: body.len() as i64, sha256: hex(&sha), origin: "global".into(), shadows_global: false };
-
-    let mut tx = st.pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))").bind(format!("global/{name}")).execute(&mut *tx).await?;
-    let latest: Option<(i64, Vec<u8>)> = sqlx::query_as("SELECT version, sha256 FROM global_artifacts WHERE name = $1 ORDER BY version DESC LIMIT 1").bind(&name).fetch_optional(&mut *tx).await?;
-    if let Some((version, latest_sha)) = &latest {
-        if *latest_sha == sha {
-            return Ok((StatusCode::OK, Json(out(*version))));
-        }
+    let size = body.len() as i64;
+    let out = |version: i64| ArtifactOut { name: name.clone(), version, size, sha256: hex(&sha), origin: "global".into(), shadows_global: false };
+    if let Some(version) = same_as_latest(&st, None, &name, &sha).await? {
+        return Ok((StatusCode::OK, Json(out(version))).into_response());
     }
-    let version = latest.map_or(1, |(v, _)| v + 1);
-    st.blobs.put(GLOBAL_TENANT, &hex(&sha), body.clone()).await.map_err(blob_error)?;
-    sqlx::query("INSERT INTO global_artifacts (name, version, sha256, size, created_by) VALUES ($1, $2, $3, $4, $5)")
-        .bind(&name)
-        .bind(version)
-        .bind(&sha)
-        .bind(body.len() as i64)
-        .bind(&user.username)
-        .execute(&mut *tx)
-        .await?;
-    audit::append(&mut tx, &NewEvent { tenant_id: None, actor: &user.username, action: "artifact.global.upload", target: Some(&name), outcome: "ok", details: json!({ "version": version, "size": body.len(), "sha256": hex(&sha) }) }).await?;
+    st.blobs.put(GLOBAL_TENANT, &hex(&sha), body).await.map_err(blob_error)?;
+    if crate::changes::globals_approval(&st).await? {
+        return crate::changes::submit(&st, &user.username, None, "artifact", "put", &name, "", "", json!({ "sha256": hex(&sha), "size": size })).await;
+    }
+    let mut tx = st.pool.begin().await?;
+    let (status, version) = insert_version(&mut tx, None, &name, &sha, size, &user.username).await?;
     tx.commit().await?;
-    crate::api::notify_all(&st).await;
-    Ok((StatusCode::CREATED, Json(out(version))))
+    if status == StatusCode::CREATED {
+        crate::api::notify_all(&st).await;
+    }
+    Ok((status, Json(out(version))).into_response())
 }
 
 #[utoipa::path(get, path = "/v1/globals/artifacts", tag = "artifacts", security(("bearer" = [])),
@@ -187,7 +235,7 @@ pub async fn list_global_artifacts(State(st): State<AppState>, Authn(user): Auth
     Ok(Json(latest_global(&st).await?.into_iter().map(|(name, version, size, sha256)| ArtifactOut { name, version, size, sha256, origin: "global".into(), shadows_global: false }).collect()))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -265,6 +313,12 @@ pub(crate) async fn content_response(st: &AppState, tid: sqlx::types::Uuid, name
     }
     let sha256 = sha256.to_ascii_lowercase();
     let owner = owner_of(st, tid, name, &sha256).await?.ok_or_else(not_found)?;
+    stream_blob(st, owner, sha256).await
+}
+
+/// Stream an object of the store (`owner`: a tenant id or `GLOBAL_TENANT`), hashed on the way out.
+pub(crate) async fn stream_blob(st: &AppState, owner: sqlx::types::Uuid, sha256: String) -> ApiResult<Response> {
+    let not_found = || ApiError(StatusCode::NOT_FOUND, "artifact not found".into());
     let stream = st.blobs.get(owner, &sha256).await.map_err(blob_error)?.ok_or_else(|| {
         tracing::error!("artifact {sha256} is registered but missing from the store");
         not_found()

@@ -1409,11 +1409,377 @@
               }
             }
           },
+          "202": {
+            "description": "Changes to globals need approval: a change request was submitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestOut"
+                }
+              }
+            }
+          },
           "413": {
             "description": ""
           },
           "422": {
             "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/globals/changes": {
+      "get": {
+        "tags": [
+          "changes"
+        ],
+        "operationId": "list_global_changes",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Only requests in this state (`submitted`, `applied`, `rejected`, `withdrawn`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most rows to return (1 to 10000; default 10000).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Return the rows older (lower number) than this one.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Newest first",
+            "headers": {
+              "x-next-after": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "description": "Present when older requests exist"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ChangeRequestOut"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/globals/changes/{id}": {
+      "get": {
+        "tags": [
+          "changes"
+        ],
+        "operationId": "get_global_change",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/globals/changes/{id}/approve": {
+      "post": {
+        "tags": [
+          "changes"
+        ],
+        "description": "Requires `policies:approve` (tenant) or `globals:approve`; not the requester. Applies the change.",
+        "operationId": "approve_global_change",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Comment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "Already decided, or the change cannot be applied any more"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/globals/changes/{id}/content": {
+      "get": {
+        "tags": [
+          "changes"
+        ],
+        "operationId": "global_change_content",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The proposed artifact content",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/globals/changes/{id}/reject": {
+      "post": {
+        "tags": [
+          "changes"
+        ],
+        "description": "Requires `policies:approve` (tenant) or `globals:approve`; not the requester. A comment is required.",
+        "operationId": "reject_global_change",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Comment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "Already decided, or the change cannot be applied any more"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/globals/changes/{id}/withdraw": {
+      "post": {
+        "tags": [
+          "changes"
+        ],
+        "description": "Only the requester.",
+        "operationId": "withdraw_global_change",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Comment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "Already decided, or the change cannot be applied any more"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/globals/settings": {
+      "get": {
+        "tags": [
+          "globals"
+        ],
+        "operationId": "get_global_settings",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalSettings"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "globals"
+        ],
+        "description": "Switching approval on needs `globals:write`; switching it off needs `globals:approve` and no open request.",
+        "operationId": "put_global_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "409": {
+            "description": "Requests are waiting for a decision"
           }
         },
         "security": [
@@ -1484,6 +1850,16 @@
           "201": {
             "description": "Created"
           },
+          "202": {
+            "description": "Changes to globals need approval: a change request was submitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestOut"
+                }
+              }
+            }
+          },
           "422": {
             "description": ""
           }
@@ -1510,6 +1886,16 @@
           }
         ],
         "responses": {
+          "202": {
+            "description": "Change request submitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestOut"
+                }
+              }
+            }
+          },
           "204": {
             "description": ""
           },
@@ -3355,6 +3741,16 @@
               }
             }
           },
+          "202": {
+            "description": "The tenant requires approval: a change request was submitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestOut"
+                }
+              }
+            }
+          },
           "413": {
             "description": ""
           },
@@ -3456,6 +3852,355 @@
           },
           "422": {
             "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/changes": {
+      "get": {
+        "tags": [
+          "changes"
+        ],
+        "operationId": "list_tenant_changes",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Only requests in this state (`submitted`, `applied`, `rejected`, `withdrawn`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most rows to return (1 to 10000; default 10000).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Return the rows older (lower number) than this one.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Newest first",
+            "headers": {
+              "x-next-after": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "description": "Present when older requests exist"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ChangeRequestOut"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/changes/{id}": {
+      "get": {
+        "tags": [
+          "changes"
+        ],
+        "operationId": "get_tenant_change",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/changes/{id}/approve": {
+      "post": {
+        "tags": [
+          "changes"
+        ],
+        "description": "Requires `policies:approve` (tenant) or `globals:approve`; not the requester. Applies the change.",
+        "operationId": "approve_tenant_change",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Comment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "Already decided, or the change cannot be applied any more"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/changes/{id}/content": {
+      "get": {
+        "tags": [
+          "changes"
+        ],
+        "operationId": "tenant_change_content",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The proposed artifact content",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/changes/{id}/reject": {
+      "post": {
+        "tags": [
+          "changes"
+        ],
+        "description": "Requires `policies:approve` (tenant) or `globals:approve`; not the requester. A comment is required.",
+        "operationId": "reject_tenant_change",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Comment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "Already decided, or the change cannot be applied any more"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/changes/{id}/withdraw": {
+      "post": {
+        "tags": [
+          "changes"
+        ],
+        "description": "Only the requester.",
+        "operationId": "withdraw_tenant_change",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Comment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "Already decided, or the change cannot be applied any more"
           }
         },
         "security": [
@@ -4809,6 +5554,16 @@
           "201": {
             "description": "Created"
           },
+          "202": {
+            "description": "The tenant requires approval: a change request was submitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestOut"
+                }
+              }
+            }
+          },
           "409": {
             "description": "A constant above cannot be overridden"
           },
@@ -4864,6 +5619,16 @@
           }
         ],
         "responses": {
+          "202": {
+            "description": "The tenant requires approval: a change request was submitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestOut"
+                }
+              }
+            }
+          },
           "204": {
             "description": ""
           },
@@ -5061,6 +5826,142 @@
         "parameters": [
           {
             "name": "username",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/users/{username}/tokens": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "operationId": "list_user_tokens",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TokenOut"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "description": "Issue a token for a service account: its permissions must be held by the service account (through its role assignments).",
+        "operationId": "create_user_token",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenCreated"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "Name in use"
+          },
+          "422": {
+            "description": "Not a service account, or invalid"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/users/{username}/tokens/{id}": {
+      "delete": {
+        "tags": [
+          "users"
+        ],
+        "operationId": "revoke_user_token",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
             "in": "path",
             "required": true,
             "schema": {
@@ -5507,6 +6408,81 @@
           }
         }
       },
+      "ChangeRequestOut": {
+        "type": "object",
+        "description": "A change waiting for, or decided by, a second person.",
+        "required": [
+          "id",
+          "kind",
+          "op",
+          "name",
+          "scope",
+          "target",
+          "payload",
+          "state",
+          "requested_by",
+          "requested_at"
+        ],
+        "properties": {
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`artifact` or `variable`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "op": {
+            "type": "string",
+            "description": "`put` or `delete` (artifacts: `put` only)."
+          },
+          "payload": {
+            "description": "Artifact: `{sha256, size}`. Variable put: `{value, locked}`. Delete: `{}`."
+          },
+          "requested_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "description": "Variables: `global`, `tenant`, `group` or `agent`; empty for artifacts."
+          },
+          "state": {
+            "type": "string",
+            "description": "`submitted`, `applied`, `rejected` or `withdrawn`."
+          },
+          "target": {
+            "type": "string",
+            "description": "Variables: the group or agent name; empty otherwise."
+          }
+        }
+      },
       "ChangeSet": {
         "type": "object",
         "required": [
@@ -5945,6 +6921,18 @@
           }
         }
       },
+      "GlobalSettings": {
+        "type": "object",
+        "required": [
+          "approval_required"
+        ],
+        "properties": {
+          "approval_required": {
+            "type": "boolean",
+            "description": "Changes to global artifacts and variables need approval by a second person (`globals:approve`)."
+          }
+        }
+      },
       "Issued": {
         "type": "object",
         "required": [
@@ -6324,8 +7312,7 @@
       "NewUser": {
         "type": "object",
         "required": [
-          "username",
-          "password"
+          "username"
         ],
         "properties": {
           "assignments": {
@@ -6335,7 +7322,12 @@
             }
           },
           "password": {
-            "type": "string"
+            "type": "string",
+            "description": "Required for a person; must be absent for a service account."
+          },
+          "service": {
+            "type": "boolean",
+            "description": "Create a service account."
           },
           "username": {
             "type": "string"
@@ -7445,7 +8437,7 @@
         "properties": {
           "approval_required": {
             "type": "boolean",
-            "description": "New policy versions need approval by a second person before they go live."
+            "description": "Changes need approval by a second person: new policy versions before they go live, and\nwrites to the tenant's artifacts and variables (change requests)."
           }
         }
       },
@@ -7560,7 +8552,8 @@
         "required": [
           "username",
           "active",
-          "assignments"
+          "assignments",
+          "service"
         ],
         "properties": {
           "active": {
@@ -7571,6 +8564,10 @@
             "items": {
               "$ref": "#/components/schemas/Assignment"
             }
+          },
+          "service": {
+            "type": "boolean",
+            "description": "A service account: no password and no login, it acts only through the API tokens an\nadministrator issues for it (`POST /v1/users/{username}/tokens`)."
           },
           "username": {
             "type": "string"
@@ -7801,6 +8798,12 @@
     },
     {
       "name": "variables"
+    },
+    {
+      "name": "globals"
+    },
+    {
+      "name": "changes"
     },
     {
       "name": "policies"

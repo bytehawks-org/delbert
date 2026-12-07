@@ -21,6 +21,7 @@ use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
+    response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -185,17 +186,32 @@ pub fn overlay(compiled: &mut Compiled, resolved: &[Resolution]) {
 
 // --- API: write ----------------------------------------------------------------------------
 
+type Tx<'a> = sqlx::Transaction<'a, sqlx::Postgres>;
+
 pub(crate) async fn store(st: &AppState, actor: &str, tid: Option<sqlx::types::Uuid>, scope: &str, target: &str, name: &str, body: &NewVariable) -> ApiResult<StatusCode> {
+    let mut tx = st.pool.begin().await?;
+    let status = store_tx(&mut tx, actor, tid, scope, target, name, body).await?;
+    tx.commit().await?;
+    Ok(status)
+}
+
+/// What a write must satisfy: a valid name and value, and no constant above it (resolution would
+/// ignore it anyway: refuse early). Checked at submission and again when a change is applied.
+pub(crate) async fn check_put(tx: &mut Tx<'_>, tid: Option<sqlx::types::Uuid>, scope: &str, name: &str, body: &NewVariable) -> ApiResult<()> {
     check_var_name(name)?;
     check_value(&body.value)?;
-    let mut tx = st.pool.begin().await?;
-    // A constant set above cannot be changed from below (resolution would ignore it anyway: refuse early).
     if scope != "global" {
-        let above: Option<String> = sqlx::query_scalar("SELECT scope FROM variables WHERE name = $1 AND locked AND (scope = 'global' OR (tenant_id = $2 AND scope = 'tenant' AND $3 <> 'tenant')) ORDER BY scope LIMIT 1").bind(name).bind(tid).bind(scope).fetch_optional(&mut *tx).await?;
+        let above: Option<String> = sqlx::query_scalar("SELECT scope FROM variables WHERE name = $1 AND locked AND (scope = 'global' OR (tenant_id = $2 AND scope = 'tenant' AND $3 <> 'tenant')) ORDER BY scope LIMIT 1").bind(name).bind(tid).bind(scope).fetch_optional(&mut **tx).await?;
         if let Some(by) = above {
             return Err(ApiError(StatusCode::CONFLICT, format!("'{name}' is a constant set at the {by} level and cannot be overridden")));
         }
     }
+    Ok(())
+}
+
+/// Set a variable inside a transaction (also used by approved change requests, `changes.rs`).
+pub(crate) async fn store_tx(tx: &mut Tx<'_>, actor: &str, tid: Option<sqlx::types::Uuid>, scope: &str, target: &str, name: &str, body: &NewVariable) -> ApiResult<StatusCode> {
+    check_put(tx, tid, scope, name, body).await?;
     let created: bool = sqlx::query_scalar(
         "INSERT INTO variables (scope, tenant_id, target, name, value, locked, updated_by) VALUES ($1, $2, $3, $4, $5, $6, $7) \
          ON CONFLICT (scope, COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'), target, name) \
@@ -208,28 +224,44 @@ pub(crate) async fn store(st: &AppState, actor: &str, tid: Option<sqlx::types::U
     .bind(&body.value)
     .bind(body.locked)
     .bind(actor)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
-    audit::append(&mut tx, &NewEvent { tenant_id: tid, actor, action: "variable.set", target: Some(name), outcome: "ok", details: json!({ "scope": scope, "target": target, "locked": body.locked, "value_sha256": digest(&body.value) }) }).await?;
-    tx.commit().await?;
+    audit::append(tx, &NewEvent { tenant_id: tid, actor, action: "variable.set", target: Some(name), outcome: "ok", details: json!({ "scope": scope, "target": target, "locked": body.locked, "value_sha256": digest(&body.value) }) }).await?;
     Ok(if created { StatusCode::CREATED } else { StatusCode::OK })
 }
 
 pub(crate) async fn remove(st: &AppState, actor: &str, tid: Option<sqlx::types::Uuid>, scope: &str, target: &str, name: &str) -> ApiResult<StatusCode> {
     let mut tx = st.pool.begin().await?;
+    let status = remove_tx(&mut tx, actor, tid, scope, target, name).await?;
+    tx.commit().await?;
+    Ok(status)
+}
+
+/// Whether the variable exists (a delete request needs something to delete).
+pub(crate) async fn exists(st: &AppState, tid: Option<sqlx::types::Uuid>, scope: &str, target: &str, name: &str) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM variables WHERE scope = $1 AND COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000') = COALESCE($2, '00000000-0000-0000-0000-000000000000') AND target = $3 AND name = $4)")
+        .bind(scope)
+        .bind(tid)
+        .bind(target)
+        .bind(name)
+        .fetch_one(&st.pool)
+        .await?)
+}
+
+/// Delete a variable inside a transaction (also used by approved change requests).
+pub(crate) async fn remove_tx(tx: &mut Tx<'_>, actor: &str, tid: Option<sqlx::types::Uuid>, scope: &str, target: &str, name: &str) -> ApiResult<StatusCode> {
     let n = sqlx::query("DELETE FROM variables WHERE scope = $1 AND COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000') = COALESCE($2, '00000000-0000-0000-0000-000000000000') AND target = $3 AND name = $4")
         .bind(scope)
         .bind(tid)
         .bind(target)
         .bind(name)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?
         .rows_affected();
     if n == 0 {
         return Err(ApiError(StatusCode::NOT_FOUND, "variable not found".into()));
     }
-    audit::append(&mut tx, &NewEvent { tenant_id: tid, actor, action: "variable.delete", target: Some(name), outcome: "ok", details: json!({ "scope": scope, "target": target }) }).await?;
-    tx.commit().await?;
+    audit::append(tx, &NewEvent { tenant_id: tid, actor, action: "variable.delete", target: Some(name), outcome: "ok", details: json!({ "scope": scope, "target": target }) }).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -252,44 +284,75 @@ async fn level(st: &AppState, tid: sqlx::types::Uuid, q: &Where) -> ApiResult<(&
 
 #[utoipa::path(put, path = "/v1/globals/variables/{name}", tag = "variables", security(("bearer" = [])),
     params(("name" = String, Path)), request_body = NewVariable,
-    responses((status = 201, description = "Created"), (status = 200, description = "Updated"), (status = 422)))]
-pub async fn put_global(State(st): State<AppState>, Authn(user): Authn, Path(name): Path<String>, Json(body): Json<NewVariable>) -> ApiResult<StatusCode> {
+    responses((status = 201, description = "Created"), (status = 200, description = "Updated"),
+        (status = 202, description = "Changes to globals need approval: a change request was submitted", body = crate::changes::ChangeRequestOut), (status = 422)))]
+pub async fn put_global(State(st): State<AppState>, Authn(user): Authn, Path(name): Path<String>, Json(body): Json<NewVariable>) -> ApiResult<Response> {
     user.require_global("globals:write")?;
+    if crate::changes::globals_approval(&st).await? {
+        return submit_put(&st, &user.username, None, "global", "", &name, &body).await;
+    }
     let status = store(&st, &user.username, None, "global", "", &name, &body).await?;
     crate::api::notify_all(&st).await;
-    Ok(status)
+    Ok(status.into_response())
+}
+
+/// With approval required: check the write now, then file it as a change request.
+async fn submit_put(st: &AppState, actor: &str, tid: Option<sqlx::types::Uuid>, scope: &str, target: &str, name: &str, body: &NewVariable) -> ApiResult<Response> {
+    let mut tx = st.pool.begin().await?;
+    check_put(&mut tx, tid, scope, name, body).await?;
+    drop(tx);
+    crate::changes::submit(st, actor, tid, "variable", "put", name, scope, target, json!({ "value": body.value, "locked": body.locked })).await
+}
+
+async fn submit_delete(st: &AppState, actor: &str, tid: Option<sqlx::types::Uuid>, scope: &str, target: &str, name: &str) -> ApiResult<Response> {
+    if !exists(st, tid, scope, target, name).await? {
+        return Err(ApiError(StatusCode::NOT_FOUND, "variable not found".into()));
+    }
+    crate::changes::submit(st, actor, tid, "variable", "delete", name, scope, target, json!({})).await
 }
 
 #[utoipa::path(delete, path = "/v1/globals/variables/{name}", tag = "variables", security(("bearer" = [])),
-    params(("name" = String, Path)), responses((status = 204), (status = 404)))]
-pub async fn delete_global(State(st): State<AppState>, Authn(user): Authn, Path(name): Path<String>) -> ApiResult<StatusCode> {
+    params(("name" = String, Path)), responses((status = 204), (status = 202, description = "Change request submitted", body = crate::changes::ChangeRequestOut), (status = 404)))]
+pub async fn delete_global(State(st): State<AppState>, Authn(user): Authn, Path(name): Path<String>) -> ApiResult<Response> {
     user.require_global("globals:write")?;
+    if crate::changes::globals_approval(&st).await? {
+        return submit_delete(&st, &user.username, None, "global", "", &name).await;
+    }
     let status = remove(&st, &user.username, None, "global", "", &name).await?;
     crate::api::notify_all(&st).await;
-    Ok(status)
+    Ok(status.into_response())
 }
 
 #[utoipa::path(put, path = "/v1/tenants/{tenant}/variables/{name}", tag = "variables", security(("bearer" = [])),
     params(("tenant" = String, Path), ("name" = String, Path), Where), request_body = NewVariable,
-    responses((status = 201, description = "Created"), (status = 200, description = "Updated"), (status = 409, description = "A constant above cannot be overridden"), (status = 422)))]
-pub async fn put_variable(State(st): State<AppState>, Authn(user): Authn, Path((tenant, name)): Path<(String, String)>, Query(q): Query<Where>, Json(body): Json<NewVariable>) -> ApiResult<StatusCode> {
+    responses((status = 201, description = "Created"), (status = 200, description = "Updated"),
+        (status = 202, description = "The tenant requires approval: a change request was submitted", body = crate::changes::ChangeRequestOut),
+        (status = 409, description = "A constant above cannot be overridden"), (status = 422)))]
+pub async fn put_variable(State(st): State<AppState>, Authn(user): Authn, Path((tenant, name)): Path<(String, String)>, Query(q): Query<Where>, Json(body): Json<NewVariable>) -> ApiResult<Response> {
     let tid = user.tenant(&st.pool, &tenant, "policies:write").await?;
     let (scope, target) = level(&st, tid, &q).await?;
     crate::content::ensure_unowned(&st.pool, tid, "variable", &crate::content::variable_key(scope, &target, &name)).await?;
+    if crate::changes::tenant_approval(&st, tid).await? {
+        return submit_put(&st, &user.username, Some(tid), scope, &target, &name, &body).await;
+    }
     let status = store(&st, &user.username, Some(tid), scope, &target, &name, &body).await?;
     crate::api::notify_tenant(&st, &tenant, tid).await;
-    Ok(status)
+    Ok(status.into_response())
 }
 
 #[utoipa::path(delete, path = "/v1/tenants/{tenant}/variables/{name}", tag = "variables", security(("bearer" = [])),
-    params(("tenant" = String, Path), ("name" = String, Path), Where), responses((status = 204), (status = 404)))]
-pub async fn delete_variable(State(st): State<AppState>, Authn(user): Authn, Path((tenant, name)): Path<(String, String)>, Query(q): Query<Where>) -> ApiResult<StatusCode> {
+    params(("tenant" = String, Path), ("name" = String, Path), Where),
+    responses((status = 204), (status = 202, description = "The tenant requires approval: a change request was submitted", body = crate::changes::ChangeRequestOut), (status = 404)))]
+pub async fn delete_variable(State(st): State<AppState>, Authn(user): Authn, Path((tenant, name)): Path<(String, String)>, Query(q): Query<Where>) -> ApiResult<Response> {
     let tid = user.tenant(&st.pool, &tenant, "policies:write").await?;
     let (scope, target) = level(&st, tid, &q).await?;
     crate::content::ensure_unowned(&st.pool, tid, "variable", &crate::content::variable_key(scope, &target, &name)).await?;
+    if crate::changes::tenant_approval(&st, tid).await? {
+        return submit_delete(&st, &user.username, Some(tid), scope, &target, &name).await;
+    }
     let status = remove(&st, &user.username, Some(tid), scope, &target, &name).await?;
     crate::api::notify_tenant(&st, &tenant, tid).await;
-    Ok(status)
+    Ok(status.into_response())
 }
 
 // --- API: read -----------------------------------------------------------------------------

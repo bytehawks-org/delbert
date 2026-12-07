@@ -137,7 +137,8 @@
     "inherited": "ereditato",
     "overrides": "sostituisce il condiviso",
     "own": "proprio",
-    "variables": "Variabili"
+    "variables": "Variabili",
+    "changes": "Richieste di modifica"
   },
   "agents": {
     "title": "Agent",
@@ -285,7 +286,8 @@
     "file": "File",
     "nameOptional": "Nome (predefinito: nome del file)",
     "upload": "Carica",
-    "uploading": "Caricamento…"
+    "uploading": "Caricamento…",
+    "submitted": "Inviato per approvazione: diventa attivo quando un'altra persona lo approva."
   },
   "users": {
     "title": "Utenti",
@@ -315,7 +317,17 @@
     "resetMfa": "Reimposta MFA",
     "revokeSessions": "Disconnetti ovunque",
     "delete": "Elimina",
-    "confirmDelete": "Digita il nome utente \"{name}\" per eliminarlo."
+    "confirmDelete": "Digita il nome utente \"{name}\" per eliminarlo.",
+    "serviceAccount": "Service account (senza password, solo token)",
+    "service": "service",
+    "tokens": "Token",
+    "tokenName": "Nome del token",
+    "tokenPermissions": "Permessi",
+    "tokenDays": "Giorni",
+    "issueToken": "Emetti token",
+    "tokenOnce": "Copialo ora, viene mostrato una sola volta:",
+    "noTokens": "Nessun token.",
+    "revokeToken": "Revoca"
   },
   "roles": {
     "title": "Ruoli",
@@ -502,7 +514,8 @@
     "artifacts": "Artefatti condivisi",
     "artifactsNote": "Le policy li richiamano come artifact://nome come i propri. Una nuova versione porta con sé tutti gli agent che la usano.",
     "noArtifacts": "Nessun artefatto condiviso.",
-    "variables": "Variabili condivise"
+    "variables": "Variabili condivise",
+    "changes": "Richieste di modifica"
   },
   "variables": {
     "title": "Variabili",
@@ -535,7 +548,8 @@
     "ignored": "ignorata",
     "renderTitle": "Anteprima dei template",
     "renderNote": "Template resi come li renderà l'agent, con segreti mascherati e fatti dell'host come segnaposto.",
-    "noTemplates": "Nessun template si applica a questo agent."
+    "noTemplates": "Nessun template si applica a questo agent.",
+    "submitted": "Inviata per approvazione: ha effetto quando un'altra persona la approva."
   },
   "repo": {
     "subtitle": "Modifica i file del repository. Nulla viene scritto finché non fai commit; il risultato è verificato come il repository che ne uscirebbe.",
@@ -570,5 +584,35 @@
     "written": "{count} file scritti. Esegui una sincronizzazione per applicarli.",
     "readOnly": "Questo source è in sola lettura: un amministratore deve abilitarne la modifica dalla console.",
     "noPermission": "Il tuo ruolo non consente di modificare questo repository."
+  },
+  "changes": {
+    "title": "Richieste di modifica",
+    "note": "Con l'approvazione attiva, upload e modifiche alle variabili attendono qui una seconda persona; l'approvazione le applica. Nessuno revisiona le proprie richieste.",
+    "comment": "Commento (obbligatorio per rifiutare)",
+    "what": "Modifica",
+    "proposal": "Proposta",
+    "requestedBy": "Richiesta da",
+    "state": "Stato",
+    "none": "Nessuna richiesta di modifica.",
+    "approve": "Approva e applica",
+    "reject": "Rifiuta",
+    "withdraw": "Ritira",
+    "states": {
+      "submitted": "in attesa",
+      "applied": "applicata",
+      "rejected": "rifiutata",
+      "withdrawn": "ritirata"
+    },
+    "ops": {
+      "artifact": {
+        "put": "Upload",
+        "delete": "Eliminazione"
+      },
+      "variable": {
+        "put": "Impostazione",
+        "delete": "Eliminazione"
+      }
+    },
+    "globalApproval": "Le modifiche ad artifact e variabili condivisi richiedono l'approvazione di una seconda persona"
   }
 }

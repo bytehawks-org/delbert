@@ -32,7 +32,8 @@ fn conflict(msg: impl Into<String>) -> ApiError {
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct TenantSettings {
-    /// New policy versions need approval by a second person before they go live.
+    /// Changes need approval by a second person: new policy versions before they go live, and
+    /// writes to the tenant's artifacts and variables (change requests).
     pub approval_required: bool,
 }
 
@@ -55,7 +56,7 @@ pub async fn put_settings(State(st): State<AppState>, Authn(user): Authn, Path(t
         user.require_global("tenants:settings")?;
         let waiting = count_submitted(&mut tx, tid).await?;
         if waiting > 0 {
-            return Err(conflict(format!("{waiting} version(s) are waiting for approval: approve or reject them first")));
+            return Err(conflict(format!("{waiting} version(s) or change request(s) are waiting for approval: decide them first")));
         }
     }
     sqlx::query("UPDATE tenants SET approval_required = $2 WHERE id = $1").bind(tid).bind(body.approval_required).execute(&mut *tx).await?;
@@ -65,14 +66,15 @@ pub async fn put_settings(State(st): State<AppState>, Authn(user): Authn, Path(t
 }
 
 pub(crate) async fn count_submitted(tx: &mut Tx<'_>, tid: Uuid) -> ApiResult<i64> {
-    Ok(sqlx::query_scalar(
+    let versions: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM policy_versions v JOIN policies p ON p.id = v.policy_id WHERE p.tenant_id = $1 AND \
          (SELECT e.event FROM policy_version_events e WHERE e.policy_id = v.policy_id AND e.version = v.version \
           AND e.event IN ('submitted', 'approved', 'rejected') ORDER BY e.id DESC LIMIT 1) = 'submitted'",
     )
     .bind(tid)
     .fetch_one(&mut **tx)
-    .await?)
+    .await?;
+    Ok(versions + crate::changes::count_open(tx, Some(tid)).await?)
 }
 
 // --- versions ----------------------------------------------------------------------------

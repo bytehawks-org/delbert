@@ -44,12 +44,13 @@ Roles carry a `scope` (`global` or `tenant`): a role meant for tenants cannot be
 | `agents:remediate` | release (force) the version an agent rolled back after a failed update, or withdraw the release; tenant-admin only | |
 | `policies:read` | read policies, versions, diffs | |
 | `policies:write` | create a version (a *draft* when approval is required, else it goes live) | |
-| `policies:approve` | approve or reject a submitted version, roll back | |
+| `policies:approve` | approve or reject a submitted version, roll back; approve or reject a tenant change request (artifacts, variables) | |
 | `secrets:read` | list secret names | |
 | `secrets:write` | set / delete secrets | |
 | `artifacts:read`, `artifacts:write` | list / upload artifacts | |
 | `proxies:read`, `proxies:write` | list / manage proxies | yes |
 | `globals:read`, `globals:write` | shared artifacts and shared variables (inherited by every tenant); `read` is in the built-in `viewer` and `auditor` | yes |
+| `globals:approve` | approve or reject a change request on shared artifacts and variables; switch their approval off | yes |
 | `users:read`, `users:write` | users, MFA reset, deactivation | yes |
 | `roles:read`, `roles:write` | custom roles and assignments | yes (tenant admins assign only) |
 | `audit:read` | browse the audit trail (scoped to the tenant for tenant grants) | |
@@ -89,6 +90,41 @@ approval_required = true  :  upload ─▶ submitted ─▶ approved ─▶ acti
 - **Impact preview** (conflicts per agent, planned in [ROADMAP.md](ROADMAP.md)) is shown to the approver before approving.
 - Switching `approval_required` on does not touch versions already active; switching it off while versions are *submitted* asks what to do with them (approve or reject all) instead of silently activating them.
 
+## Change requests: artifacts and variables
+
+Implemented (migration `0030`). The same tenant switch `approval_required` also gates the tenant's **artifacts and variables**; the platform switch `GET|PUT /v1/globals/settings {approval_required}` gates the **global** ones. With the switch on, a write through the API (`PUT` of an artifact, `PUT`/`DELETE` of a variable) is checked as usual and then filed as a change request: the answer is `202 Accepted` with the request, and nothing changes yet.
+
+```
+write ─▶ submitted ─┬─ approve (another person) ─▶ applied  (the change is made in the same transaction)
+                    ├─ reject (comment required) ─▶ rejected
+                    └─ withdraw (the requester)  ─▶ withdrawn
+```
+
+| Step | Tenant request | Global request |
+|------|----------------|----------------|
+| submit (the write itself) | `artifacts:write` / `policies:write` | `globals:write` |
+| list, read, download the proposed artifact | `policies:read` (content: `artifacts:read`) | `globals:read` |
+| approve, reject | `policies:approve`, not the requester | `globals:approve`, not the requester |
+| withdraw | the requester | the requester |
+| switch approval on / off | `tenants:settings` / global `tenants:settings` | `globals:write` / `globals:approve` |
+
+- **Four eyes, no override**: the requester can never approve or reject their own request, administrators included. The applied change keeps the requester as author (`created_by`, `updated_by`); the audit trail records `change.submit`, `change.approve|reject|withdraw` and the change itself.
+- **Checked twice**: at submission (name, size, value, constants above, content-source ownership) and again at approval, because the state may have changed in between; a request that can no longer be applied answers `409` and stays open, to be rejected.
+- **Artifact content** goes to the object store at submission (content-addressed, unreferenced until approved), so the reviewer downloads exactly what they approve (`GET .../changes/{id}/content`). Uploading the same content as the latest version is still a no-op (`200`).
+- **Requests are immutable**: only the decision fields change, once, from `submitted`; the database refuses any other update and every delete.
+- Switching approval off is refused while requests are open (`409`).
+- Content sources (`content.rs`) are not gated here: what they deliver is reviewed in the source (a merge request).
+- API: `GET /v1/tenants/{tenant}/changes[?state=]`, `GET .../changes/{id}`, `GET .../changes/{id}/content`, `POST .../changes/{id}/approve|reject|withdraw {comment?}`; the same under `/v1/globals/changes`. Lists are paged (newest first, `limit`/`after`).
+
+## Service accounts
+
+Implemented (migration `0030`). A user created with `POST /v1/users {username, service: true, assignments}` is a **service account**: no password (giving one, now or later, is refused), no interactive login (local, SSO or LDAP), no MFA. Its rights come from its role assignments, as for a person; it acts only through API tokens that an administrator issues:
+
+- `POST /v1/users/{username}/tokens {name, permissions, tenant?, expires_in_days}` (`users:write`, not from a token): each permission must be held by the service account; the token is shown once.
+- `GET /v1/users/{username}/tokens` (`users:read`) and `DELETE /v1/users/{username}/tokens/{id}` (`users:write`) work for any user, so an administrator can also revoke a person's token.
+- Deactivating the account (`PUT /v1/users/{username} {active: false}`) stops all its tokens at once.
+- A service account never counts as the last active administrator.
+
 ## Authentication
 
 | Item | Decision |
@@ -98,7 +134,7 @@ approval_required = true  :  upload ─▶ submitted ─▶ approved ─▶ acti
 | Login throttling | Counters per username and per IP with exponential delay and temporary lock, stored in the database; optional Turnstile/reCAPTCHA verification after the first failures (`CLAUDE.md`). Failures are audited without revealing whether the user exists. |
 | Password policy | minimum length 12 (today), breached-password check optional, change on first login for bootstrap users. |
 | SSO | OIDC (authorization code + PKCE) first; claims or groups map to *(role, scope)* assignments; LDAP/AD bind after that. Local users can be disabled when SSO is on, except one break-glass account. |
-| API tokens | table `api_tokens`: hashed, owner, optional tenant scope, **subset** of the owner's permissions, expiry (required), last-used, revocable; shown once. Service accounts are users of `kind = service` without password or interactive login. |
+| API tokens | table `api_tokens`: hashed, owner, optional tenant scope, **subset** of the owner's permissions, expiry (required), last-used, revocable; shown once. Service accounts are users of `kind = service` without password or interactive login (implemented, see "Service accounts"). |
 | Sessions | listable and revocable by the user and by administrators; password change or deactivation revokes all (already true). |
 
 ## Data model changes (migrations 0010+)

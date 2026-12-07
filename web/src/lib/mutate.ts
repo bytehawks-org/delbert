@@ -11,10 +11,10 @@ export async function callCore<T = unknown>(method: "POST" | "PUT" | "DELETE", p
 }
 
 /** Uploads a file's bytes as they are (artifacts). */
-export async function putFile(path: string, file: File): Promise<{ ok: boolean; error?: string }> {
+export async function putFile(path: string, file: File): Promise<{ ok: boolean; status: number; error?: string }> {
   const res = await fetch(`/api/core${path}`, { method: "PUT", headers: { "content-type": "application/octet-stream" }, body: file }).catch(() => null);
-  if (!res) return { ok: false, error: "unreachable" };
-  if (res.ok) return { ok: true };
+  if (!res) return { ok: false, status: 0, error: "unreachable" };
+  if (res.ok) return { ok: true, status: res.status };
   const json = (await res.json().catch(() => null)) as { error?: string } | null;
-  return { ok: false, error: json?.error ?? `HTTP ${res.status}` };
+  return { ok: false, status: res.status, error: json?.error ?? `HTTP ${res.status}` };
 }

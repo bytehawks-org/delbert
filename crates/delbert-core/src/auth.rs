@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Every permission a role may contain (besides `*` and `resource:*`).
-pub const PERMISSIONS: [&str; 37] = [
+pub const PERMISSIONS: [&str; 38] = [
     "tenants:read", "tenants:create", "tenants:delete", "tenants:settings",
     "agents:read", "agents:write", "agents:enroll", "agents:preview", "agents:remediate",
     "policies:read", "policies:write", "policies:approve",
@@ -48,12 +48,12 @@ pub const PERMISSIONS: [&str; 37] = [
     "sso:read", "sso:write",
     "content:read", "content:write", "content:sync", "content:edit",
     "keys:read", "keys:write",
-    "globals:read", "globals:write",
+    "globals:read", "globals:write", "globals:approve",
 ];
 
 /// Permissions that only a global assignment can grant (they are not about one tenant).
-pub const GLOBAL_ONLY: [&str; 15] = [
-    "tenants:create", "tenants:delete", "proxies:read", "proxies:write", "users:read", "users:write", "roles:read", "roles:write", "audit:verify", "sso:read", "sso:write", "keys:read", "keys:write", "globals:read", "globals:write",
+pub const GLOBAL_ONLY: [&str; 16] = [
+    "tenants:create", "tenants:delete", "proxies:read", "proxies:write", "users:read", "users:write", "roles:read", "roles:write", "audit:verify", "sso:read", "sso:write", "keys:read", "keys:write", "globals:read", "globals:write", "globals:approve",
 ];
 
 /// `*`, the exact permission or `resource:*`.
@@ -496,7 +496,7 @@ pub async fn login(State(st): State<AppState>, ClientIp(ip): ClientIp, headers: 
         return Err(too_many());
     }
     let row: Option<(Uuid, String, bool, bool)> =
-        sqlx::query_as("SELECT id, password_hash, active, totp_enabled FROM users WHERE username = $1").bind(&body.username).fetch_optional(&st.pool).await?;
+        sqlx::query_as("SELECT id, password_hash, active, totp_enabled FROM users WHERE username = $1 AND kind = 'user'").bind(&body.username).fetch_optional(&st.pool).await?;
     let (hash, known) = match &row {
         Some((_, h, _, _)) => (h.clone(), true),
         None => (dummy_hash().to_string(), false),
@@ -671,15 +671,26 @@ pub struct UserOut {
     pub username: String,
     pub active: bool,
     pub assignments: Vec<Assignment>,
+    /// A service account: no password and no login, it acts only through the API tokens an
+    /// administrator issues for it (`POST /v1/users/{username}/tokens`).
+    pub service: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct NewUser {
     pub username: String,
+    /// Required for a person; must be absent for a service account.
+    #[serde(default)]
     pub password: String,
     #[serde(default)]
     pub assignments: Vec<Assignment>,
+    /// Create a service account.
+    #[serde(default)]
+    pub service: bool,
 }
+
+/// Stored instead of a password hash for service accounts: it never verifies.
+const SERVICE_HASH: &str = "!service";
 
 #[derive(Deserialize, ToSchema)]
 pub struct UserUpdate {
@@ -721,7 +732,7 @@ async fn set_assignments(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user_id
 async fn ensure_admin_remains(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> ApiResult<()> {
     let admins: i64 = sqlx::query_scalar(
         "SELECT COUNT(DISTINCT u.id) FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id \
-         WHERE u.active AND ur.tenant_id IS NULL AND '*' = ANY (r.permissions)",
+         WHERE u.active AND u.kind = 'user' AND ur.tenant_id IS NULL AND '*' = ANY (r.permissions)",
     )
     .fetch_one(&mut **tx)
     .await?;
@@ -734,10 +745,10 @@ async fn ensure_admin_remains(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) ->
 #[utoipa::path(get, path = "/v1/users", tag = "users", security(("bearer" = [])), responses((status = 200, body = Vec<UserOut>)))]
 pub async fn list_users(State(st): State<AppState>, Authn(user): Authn) -> ApiResult<Json<Vec<UserOut>>> {
     user.require_global("users:read")?;
-    let users: Vec<(Uuid, String, bool)> = sqlx::query_as("SELECT id, username, active FROM users ORDER BY username").fetch_all(&st.pool).await?;
+    let users: Vec<(Uuid, String, bool, String)> = sqlx::query_as("SELECT id, username, active, kind FROM users ORDER BY username").fetch_all(&st.pool).await?;
     let mut out = Vec::with_capacity(users.len());
-    for (id, username, active) in users {
-        out.push(UserOut { username, active, assignments: assignments_of(&st.pool, id).await? });
+    for (id, username, active, kind) in users {
+        out.push(UserOut { username, active, assignments: assignments_of(&st.pool, id).await?, service: kind == "service" });
     }
     Ok(Json(out))
 }
@@ -747,14 +758,22 @@ pub async fn list_users(State(st): State<AppState>, Authn(user): Authn) -> ApiRe
 pub async fn create_user(State(st): State<AppState>, Authn(user): Authn, Json(body): Json<NewUser>) -> ApiResult<(StatusCode, Json<UserOut>)> {
     user.require_global("users:write")?;
     check_username(&body.username)?;
-    check_password(&body.password)?;
-    let hash = hash_blocking(body.password).await?;
+    let hash = if body.service {
+        if !body.password.is_empty() {
+            return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "a service account has no password".into()));
+        }
+        SERVICE_HASH.to_owned()
+    } else {
+        check_password(&body.password)?;
+        hash_blocking(body.password).await?
+    };
+    let kind = if body.service { "service" } else { "user" };
     let mut tx = st.pool.begin().await?;
-    let id: Uuid = sqlx::query_scalar("INSERT INTO users (username, password_hash) VALUES ($1, $2) RETURNING id").bind(&body.username).bind(hash).fetch_one(&mut *tx).await?;
+    let id: Uuid = sqlx::query_scalar("INSERT INTO users (username, password_hash, kind) VALUES ($1, $2, $3) RETURNING id").bind(&body.username).bind(hash).bind(kind).fetch_one(&mut *tx).await?;
     set_assignments(&mut tx, id, &body.assignments).await?;
-    audit::append(&mut tx, &NewEvent { tenant_id: None, actor: &user.username, action: "user.create", target: Some(&body.username), outcome: "ok", details: json!({ "assignments": body.assignments }) }).await?;
+    audit::append(&mut tx, &NewEvent { tenant_id: None, actor: &user.username, action: "user.create", target: Some(&body.username), outcome: "ok", details: json!({ "assignments": body.assignments, "service": body.service }) }).await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(UserOut { username: body.username, active: true, assignments: body.assignments })))
+    Ok((StatusCode::CREATED, Json(UserOut { username: body.username, active: true, assignments: body.assignments, service: body.service })))
 }
 
 #[utoipa::path(put, path = "/v1/users/{username}", tag = "users", security(("bearer" = [])), request_body = UserUpdate,
@@ -769,7 +788,10 @@ pub async fn update_user(State(st): State<AppState>, Authn(user): Authn, Path(us
         None => None,
     };
     let mut tx = st.pool.begin().await?;
-    let id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username = $1 FOR UPDATE").bind(&username).fetch_optional(&mut *tx).await?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "user not found".into()))?;
+    let (id, kind): (Uuid, String) = sqlx::query_as("SELECT id, kind FROM users WHERE username = $1 FOR UPDATE").bind(&username).fetch_optional(&mut *tx).await?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "user not found".into()))?;
+    if hash.is_some() && kind == "service" {
+        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "a service account has no password".into()));
+    }
     if let Some(hash) = hash {
         sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1").bind(id).bind(hash).execute(&mut *tx).await?;
         // A new password invalidates the user's sessions.
@@ -1161,26 +1183,34 @@ pub async fn create_token(State(st): State<AppState>, Authn(user): Authn, Json(b
     if !user.can("tokens:manage", None) && !user.scoped.values().any(|s| grants(s, "tokens:manage")) {
         return Err(forbidden("tokens:manage"));
     }
+    let tenant_id = match &body.tenant {
+        Some(t) => Some(user.tenant(&st.pool, t, "tokens:manage").await?),
+        None => None,
+    };
+    let created = issue_token(&st, &user.username, &user, tenant_id, &body).await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+/// Check and store a token for `owner` (the caller itself, or a service account), audited as `actor`.
+async fn issue_token(st: &AppState, actor: &str, owner: &CurrentUser, tenant_id: Option<Uuid>, body: &NewToken) -> ApiResult<TokenCreated> {
+    let user = owner;
     check_username(&body.name)?;
     check_permissions(&body.permissions)?;
     if body.permissions.is_empty() || !(1..=365).contains(&body.expires_in_days) {
         return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "permissions must not be empty and expires_in_days must be 1-365".into()));
     }
-    let tenant_id = match &body.tenant {
-        Some(t) => Some(user.tenant(&st.pool, t, "tokens:manage").await?),
-        None => None,
-    };
+    let whose = if actor == owner.username { "you do".to_owned() } else { format!("'{}' does", owner.username) };
     // A token can never exceed its owner: every permission must be held literally (wildcards only if the owner has the same wildcard).
     for p in &body.permissions {
         if tenant_id.is_some() && GLOBAL_ONLY.contains(&p.as_str()) {
             return Err(ApiError(StatusCode::FORBIDDEN, format!("'{p}' is a platform-wide permission: a tenant token cannot carry it")));
         }
         let held = match tenant_id {
-            Some(t) => covers(&user, t, p),
+            Some(t) => covers(user, t, p),
             None => user.global.contains("*") || user.global.contains(p) || (!p.ends_with('*') && grants(&user.global, p)),
         };
         if !held {
-            return Err(ApiError(StatusCode::FORBIDDEN, format!("you do not hold '{p}'{}", if tenant_id.is_some() { " in that tenant" } else { " globally" })));
+            return Err(ApiError(StatusCode::FORBIDDEN, format!("{whose} not hold '{p}'{}", if tenant_id.is_some() { " in that tenant" } else { " globally" })));
         }
     }
     let token = format!("{TOKEN_PREFIX}{}", random_token());
@@ -1197,21 +1227,76 @@ pub async fn create_token(State(st): State<AppState>, Authn(user): Authn, Json(b
     .bind(body.expires_in_days as i32)
     .fetch_one(&mut *tx)
     .await?;
-    audit::append(&mut tx, &NewEvent { tenant_id, actor: &user.username, action: "token.create", target: Some(&body.name), outcome: "ok", details: json!({ "permissions": body.permissions, "expires_in_days": body.expires_in_days }) }).await?;
+    audit::append(&mut tx, &NewEvent { tenant_id, actor, action: "token.create", target: Some(&body.name), outcome: "ok", details: json!({ "owner": owner.username, "permissions": body.permissions, "expires_in_days": body.expires_in_days }) }).await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(TokenCreated { id: id.to_string(), token, expires_at })))
+    Ok(TokenCreated { id: id.to_string(), token, expires_at })
 }
 
 #[utoipa::path(get, path = "/v1/me/tokens", tag = "auth", security(("bearer" = [])), responses((status = 200, body = Vec<TokenOut>)))]
 pub async fn list_tokens(State(st): State<AppState>, Authn(user): Authn) -> ApiResult<Json<Vec<TokenOut>>> {
+    Ok(Json(tokens_of(&st, user.id).await?))
+}
+
+async fn tokens_of(st: &AppState, user_id: Uuid) -> ApiResult<Vec<TokenOut>> {
     let rows: Vec<(Uuid, String, Option<String>, Vec<String>, i64, Option<i64>)> = sqlx::query_as(
         "SELECT k.id, k.name, t.name, k.permissions, (EXTRACT(EPOCH FROM k.expires_at))::bigint, (EXTRACT(EPOCH FROM k.last_used))::bigint \
          FROM api_tokens k LEFT JOIN tenants t ON t.id = k.tenant_id WHERE k.user_id = $1 ORDER BY k.created_at DESC",
     )
-    .bind(user.id)
+    .bind(user_id)
     .fetch_all(&st.pool)
     .await?;
-    Ok(Json(rows.into_iter().map(|(id, name, tenant, permissions, expires_at, last_used)| TokenOut { id: id.to_string(), name, tenant, permissions, expires_at, last_used }).collect()))
+    Ok(rows.into_iter().map(|(id, name, tenant, permissions, expires_at, last_used)| TokenOut { id: id.to_string(), name, tenant, permissions, expires_at, last_used }).collect())
+}
+
+// --- tokens of other users (service accounts) ----------------------------------------------
+
+/// `(id, kind)` of a user.
+async fn user_kind(st: &AppState, username: &str) -> ApiResult<(Uuid, String)> {
+    sqlx::query_as("SELECT id, kind FROM users WHERE username = $1").bind(username).fetch_optional(&st.pool).await?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "user not found".into()))
+}
+
+#[utoipa::path(get, path = "/v1/users/{username}/tokens", tag = "users", security(("bearer" = [])), params(("username" = String, Path)),
+    responses((status = 200, body = Vec<TokenOut>), (status = 404)))]
+pub async fn list_user_tokens(State(st): State<AppState>, Authn(user): Authn, Path(username): Path<String>) -> ApiResult<Json<Vec<TokenOut>>> {
+    user.require_global("users:read")?;
+    let (id, _) = user_kind(&st, &username).await?;
+    Ok(Json(tokens_of(&st, id).await?))
+}
+
+#[utoipa::path(post, path = "/v1/users/{username}/tokens", tag = "users", security(("bearer" = [])), params(("username" = String, Path)), request_body = NewToken,
+    description = "Issue a token for a service account: its permissions must be held by the service account (through its role assignments).",
+    responses((status = 201, body = TokenCreated), (status = 403), (status = 404), (status = 409, description = "Name in use"), (status = 422, description = "Not a service account, or invalid")))]
+pub async fn create_user_token(State(st): State<AppState>, Authn(user): Authn, Path(username): Path<String>, Json(body): Json<NewToken>) -> ApiResult<(StatusCode, Json<TokenCreated>)> {
+    user.require_global("users:write")?;
+    if user.via_token {
+        return Err(ApiError(StatusCode::FORBIDDEN, "an API token cannot create tokens".into()));
+    }
+    let (id, kind) = user_kind(&st, &username).await?;
+    if kind != "service" {
+        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "tokens can be issued only for service accounts; people create their own".into()));
+    }
+    let tenant_id = match &body.tenant {
+        Some(t) => Some(crate::api::tenant_id(&st.pool, t).await?),
+        None => None,
+    };
+    let (global, scoped) = load_permissions(&st.pool, id).await?;
+    let owner = CurrentUser { id, username, global, scoped, session_id: Uuid::nil(), via_token: false, mfa_enrolled: false, token_hash: Vec::new() };
+    let created = issue_token(&st, &user.username, &owner, tenant_id, &body).await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+#[utoipa::path(delete, path = "/v1/users/{username}/tokens/{id}", tag = "users", security(("bearer" = [])), params(("username" = String, Path), ("id" = String, Path)),
+    responses((status = 204), (status = 404)))]
+pub async fn revoke_user_token(State(st): State<AppState>, Authn(user): Authn, Path((username, id)): Path<(String, String)>) -> ApiResult<StatusCode> {
+    user.require_global("users:write")?;
+    let (uid, _) = user_kind(&st, &username).await?;
+    let id: Uuid = id.parse().map_err(|_| ApiError(StatusCode::NOT_FOUND, "token not found".into()))?;
+    let mut tx = st.pool.begin().await?;
+    let name: Option<String> = sqlx::query_scalar("DELETE FROM api_tokens WHERE id = $1 AND user_id = $2 RETURNING name").bind(id).bind(uid).fetch_optional(&mut *tx).await?;
+    let name = name.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "token not found".into()))?;
+    audit::append(&mut tx, &NewEvent { tenant_id: None, actor: &user.username, action: "token.revoke", target: Some(&name), outcome: "ok", details: json!({ "owner": username }) }).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(delete, path = "/v1/me/tokens/{id}", tag = "auth", security(("bearer" = [])), params(("id" = String, Path)),

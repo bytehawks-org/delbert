@@ -10,7 +10,7 @@ export function ArtifactUpload({ tenant }: { tenant?: string }) {
   const t = useTranslations("artifacts");
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
-  const [state, setState] = useState<{ busy: boolean; error?: string }>({ busy: false });
+  const [state, setState] = useState<{ busy: boolean; error?: string; submitted?: boolean }>({ busy: false });
 
   async function upload(data: FormData) {
     const file = data.get("file");
@@ -19,7 +19,8 @@ export function ArtifactUpload({ tenant }: { tenant?: string }) {
     setState({ busy: true });
     const base = tenant ? `/v1/tenants/${encodeURIComponent(tenant)}/artifacts` : "/v1/globals/artifacts";
     const r = await putFile(`${base}/${encodeURIComponent(name)}`, file);
-    setState({ busy: false, error: r.ok ? undefined : r.error });
+    // 202: approval is required, a change request waits for a second person.
+    setState({ busy: false, error: r.ok ? undefined : r.error, submitted: r.status === 202 });
     if (r.ok) {
       form.current?.reset();
       router.refresh();
@@ -39,6 +40,11 @@ export function ArtifactUpload({ tenant }: { tenant?: string }) {
       <button type="submit" disabled={state.busy} className="rounded-md bg-action px-3 py-1.5 font-medium text-action-fg disabled:opacity-50">
         {state.busy ? t("uploading") : t("upload")}
       </button>
+      {state.submitted && (
+        <p role="status" className="w-full text-muted">
+          {t("submitted")}
+        </p>
+      )}
       {state.error && (
         <p role="alert" className="w-full text-danger">
           {state.error}

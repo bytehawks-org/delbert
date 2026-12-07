@@ -137,7 +137,8 @@
     "inherited": "inherited",
     "overrides": "overrides shared",
     "own": "own",
-    "variables": "Variables"
+    "variables": "Variables",
+    "changes": "Change requests"
   },
   "agents": {
     "title": "Agents",
@@ -285,7 +286,8 @@
     "file": "File",
     "nameOptional": "Name (default: file name)",
     "upload": "Upload",
-    "uploading": "Uploading…"
+    "uploading": "Uploading…",
+    "submitted": "Submitted for approval: it goes live when someone else approves it."
   },
   "users": {
     "title": "Users",
@@ -315,7 +317,17 @@
     "resetMfa": "Reset MFA",
     "revokeSessions": "Sign out everywhere",
     "delete": "Delete",
-    "confirmDelete": "Type the user name \"{name}\" to delete it."
+    "confirmDelete": "Type the user name \"{name}\" to delete it.",
+    "serviceAccount": "Service account (no password, tokens only)",
+    "service": "service",
+    "tokens": "Tokens",
+    "tokenName": "Token name",
+    "tokenPermissions": "Permissions",
+    "tokenDays": "Days",
+    "issueToken": "Issue token",
+    "tokenOnce": "Copy it now, it is shown once:",
+    "noTokens": "No tokens.",
+    "revokeToken": "Revoke"
   },
   "roles": {
     "title": "Roles",
@@ -502,7 +514,8 @@
     "artifacts": "Shared artifacts",
     "artifactsNote": "Policies reference them as artifact://name like their own. A new version moves every agent that uses it.",
     "noArtifacts": "No shared artifacts.",
-    "variables": "Shared variables"
+    "variables": "Shared variables",
+    "changes": "Change requests"
   },
   "variables": {
     "title": "Variables",
@@ -535,7 +548,8 @@
     "ignored": "ignored",
     "renderTitle": "Template preview",
     "renderNote": "Templates rendered as the agent will, with secrets masked and host facts as placeholders.",
-    "noTemplates": "No templates apply to this agent."
+    "noTemplates": "No templates apply to this agent.",
+    "submitted": "Submitted for approval: it takes effect when someone else approves it."
   },
   "repo": {
     "subtitle": "Edit the files of the repository. Nothing is written until you commit; the result is checked as the repository it would make.",
@@ -570,5 +584,35 @@
     "written": "{count} files written. Run a sync to apply them.",
     "readOnly": "This source is read-only: an administrator has to make it editable from the console.",
     "noPermission": "Your role does not allow editing this repository."
+  },
+  "changes": {
+    "title": "Change requests",
+    "note": "With approval on, uploads and variable changes wait here for a second person; approving applies them. Nobody reviews their own request.",
+    "comment": "Comment (required to reject)",
+    "what": "Change",
+    "proposal": "Proposed",
+    "requestedBy": "Requested by",
+    "state": "State",
+    "none": "No change requests.",
+    "approve": "Approve and apply",
+    "reject": "Reject",
+    "withdraw": "Withdraw",
+    "states": {
+      "submitted": "waiting",
+      "applied": "applied",
+      "rejected": "rejected",
+      "withdrawn": "withdrawn"
+    },
+    "ops": {
+      "artifact": {
+        "put": "Upload",
+        "delete": "Delete"
+      },
+      "variable": {
+        "put": "Set",
+        "delete": "Delete"
+      }
+    },
+    "globalApproval": "Changes to shared artifacts and variables need approval by a second person"
   }
 }

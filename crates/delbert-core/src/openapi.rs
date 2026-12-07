@@ -46,6 +46,10 @@ impl Modify for BearerAuth {
         crate::artifacts::put_global_artifact, crate::artifacts::list_global_artifacts,
         crate::variables::put_global, crate::variables::delete_global, crate::variables::list_global, crate::variables::put_variable, crate::variables::delete_variable,
         crate::variables::list_variables, crate::variables::resolved, crate::variables::render,
+        crate::changes::get_global_settings, crate::changes::put_global_settings, crate::changes::list_global_changes, crate::changes::get_global_change, crate::changes::global_change_content,
+        crate::changes::approve_global_change, crate::changes::reject_global_change, crate::changes::withdraw_global_change,
+        crate::changes::list_tenant_changes, crate::changes::get_tenant_change, crate::changes::tenant_change_content, crate::changes::approve_tenant_change, crate::changes::reject_tenant_change, crate::changes::withdraw_tenant_change,
+        auth::list_user_tokens, auth::create_user_token, auth::revoke_user_token,
         crate::content::tree, crate::content::file, crate::content::validate, crate::content::commit,
         crate::deliveries::list, crate::deliveries::get, crate::deliveries::put, crate::deliveries::delete, crate::deliveries::fetch, crate::agent_events::post, crate::remediation::force, crate::remediation::cancel,
         crate::proxies::create_proxy, crate::proxies::list_proxies, crate::proxies::delete_proxy, crate::proxies::enroll_proxy, crate::proxies::renew_proxy,
@@ -55,7 +59,7 @@ impl Modify for BearerAuth {
     modifiers(&BearerAuth),
     tags(
         (name = "auth"), (name = "users"), (name = "roles"), (name = "tenants"),
-        (name = "agents"), (name = "deliveries"), (name = "enrollment"), (name = "proxies"), (name = "secrets"), (name = "artifacts"), (name = "variables"), (name = "policies"), (name = "audit"), (name = "sso"), (name = "content"), (name = "status"), (name = "system")
+        (name = "agents"), (name = "deliveries"), (name = "enrollment"), (name = "proxies"), (name = "secrets"), (name = "artifacts"), (name = "variables"), (name = "globals"), (name = "changes"), (name = "policies"), (name = "audit"), (name = "sso"), (name = "content"), (name = "status"), (name = "system")
     )
 )]
 pub struct ApiDoc;

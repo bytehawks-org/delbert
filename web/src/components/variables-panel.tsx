@@ -29,6 +29,7 @@ export function VariablesPanel({ tenant, variables, canWrite }: { tenant?: strin
   const form = useRef<HTMLFormElement>(null);
   const [scope, setScope] = useState("tenant");
   const [error, setError] = useState<string | null>(null);
+  const [submitted, setSubmitted] = useState(false);
   const base = tenant ? `/v1/tenants/${encodeURIComponent(tenant)}/variables` : "/v1/globals/variables";
   const url = (name: string, s: string, target: string) => `${base}/${encodeURIComponent(name)}${tenant && s !== "tenant" ? `?scope=${s}&target=${encodeURIComponent(target)}` : ""}`;
 
@@ -36,6 +37,7 @@ export function VariablesPanel({ tenant, variables, canWrite }: { tenant?: strin
     setError(null);
     const s = tenant ? scope : "global";
     const r = await callCore("PUT", url(String(data.get("name")), s, String(data.get("target") ?? "")), { value: parse(String(data.get("value"))), locked: data.get("locked") === "on" });
+    setSubmitted(r.status === 202); // approval required: a change request was filed
     if (r.ok) {
       form.current?.reset();
       router.refresh();
@@ -45,6 +47,7 @@ export function VariablesPanel({ tenant, variables, canWrite }: { tenant?: strin
   async function remove(v: VariableRow) {
     if (!confirm(t("confirmDelete", { name: v.name }))) return;
     const r = await callCore("DELETE", url(v.name, v.scope, v.target));
+    setSubmitted(r.status === 202);
     if (r.ok) router.refresh();
     else setError(r.error ?? "?");
   }
@@ -86,6 +89,11 @@ export function VariablesPanel({ tenant, variables, canWrite }: { tenant?: strin
             {t("save")}
           </button>
         </form>
+      )}
+      {submitted && (
+        <p role="status" className="text-sm text-muted">
+          {t("submitted")}
+        </p>
       )}
       {error && (
         <p role="alert" className="text-sm text-danger">

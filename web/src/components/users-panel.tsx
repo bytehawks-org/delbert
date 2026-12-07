@@ -3,11 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
+import { ServiceTokens } from "@/components/service-tokens";
 import { Badge, Cell, Row, Table } from "@/components/ui";
 import { callCore } from "@/lib/mutate";
 
 type Assignment = { role: string; tenant?: string | null };
-type User = { username: string; active: boolean; assignments: Assignment[] };
+type User = { username: string; active: boolean; assignments: Assignment[]; service: boolean };
 type Role = { name: string; scope: string };
 
 const field = "rounded-md border border-border bg-surface px-2 py-1.5";
@@ -20,6 +21,8 @@ export function UsersPanel({ users, roles, tenants, me, canWrite }: { users: Use
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<Assignment[]>([]);
+  const [service, setService] = useState(false);
+  const [tokensOf, setTokensOf] = useState<string | null>(null);
 
   async function run(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<boolean> {
     setError(null);
@@ -36,7 +39,7 @@ export function UsersPanel({ users, roles, tenants, me, canWrite }: { users: Use
     const tenant = String(form.get("tenant") ?? "");
     const ok = await run("POST", "/v1/users", {
       username: String(form.get("username") ?? "").trim(),
-      password: String(form.get("password") ?? ""),
+      ...(service ? { service: true } : { password: String(form.get("password") ?? "") }),
       assignments: role ? [{ role, tenant: tenant || null }] : [],
     });
     if (ok) (document.getElementById("new-user") as HTMLFormElement | null)?.reset();
@@ -77,9 +80,15 @@ export function UsersPanel({ users, roles, tenants, me, canWrite }: { users: Use
             <span className="text-muted">{t("username")}</span>
             <input name="username" required className={`w-40 ${field}`} />
           </label>
-          <label className="flex flex-col gap-1">
-            <span className="text-muted">{t("password")}</span>
-            <input name="password" type="password" required minLength={12} autoComplete="new-password" className={`w-48 ${field}`} />
+          {!service && (
+            <label className="flex flex-col gap-1">
+              <span className="text-muted">{t("password")}</span>
+              <input name="password" type="password" required minLength={12} autoComplete="new-password" className={`w-48 ${field}`} />
+            </label>
+          )}
+          <label className="flex items-center gap-2 self-center">
+            <input type="checkbox" checked={service} onChange={(e) => setService(e.target.checked)} />
+            <span>{t("serviceAccount")}</span>
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-muted">{t("role")}</span>
@@ -107,7 +116,10 @@ export function UsersPanel({ users, roles, tenants, me, canWrite }: { users: Use
       <Table caption={t("title")} head={[t("username"), t("state"), t("assignments"), ""]} empty={t("none")}>
         {users.map((u) => (
           <Row key={u.username}>
-            <Cell>{u.username}</Cell>
+            <Cell>
+              {u.username} {u.service && <Badge>{t("service")}</Badge>}
+              {tokensOf === u.username && <ServiceTokens username={u.username} tenants={tenants} />}
+            </Cell>
             <Cell>{u.active ? <Badge tone="ok">{t("active")}</Badge> : <Badge tone="bad">{t("inactive")}</Badge>}</Cell>
             <Cell>
               {editing === u.username ? (
@@ -176,22 +188,30 @@ export function UsersPanel({ users, roles, tenants, me, canWrite }: { users: Use
                   <button type="button" className={button} onClick={() => run("PUT", `/v1/users/${encodeURIComponent(u.username)}`, { active: !u.active })}>
                     {u.active ? t("deactivate") : t("activate")}
                   </button>
-                  <button
-                    type="button"
-                    className={button}
-                    onClick={() => {
-                      const password = window.prompt(t("newPassword"));
-                      if (password) void run("PUT", `/v1/users/${encodeURIComponent(u.username)}`, { password });
-                    }}
-                  >
-                    {t("setPassword")}
-                  </button>
-                  <button type="button" className={button} onClick={() => run("DELETE", `/v1/users/${encodeURIComponent(u.username)}/mfa`)}>
-                    {t("resetMfa")}
-                  </button>
-                  <button type="button" className={button} onClick={() => run("DELETE", `/v1/users/${encodeURIComponent(u.username)}/sessions`)}>
-                    {t("revokeSessions")}
-                  </button>
+                  {u.service ? (
+                    <button type="button" className={button} onClick={() => setTokensOf(tokensOf === u.username ? null : u.username)}>
+                      {t("tokens")}
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className={button}
+                        onClick={() => {
+                          const password = window.prompt(t("newPassword"));
+                          if (password) void run("PUT", `/v1/users/${encodeURIComponent(u.username)}`, { password });
+                        }}
+                      >
+                        {t("setPassword")}
+                      </button>
+                      <button type="button" className={button} onClick={() => run("DELETE", `/v1/users/${encodeURIComponent(u.username)}/mfa`)}>
+                        {t("resetMfa")}
+                      </button>
+                      <button type="button" className={button} onClick={() => run("DELETE", `/v1/users/${encodeURIComponent(u.username)}/sessions`)}>
+                        {t("revokeSessions")}
+                      </button>
+                    </>
+                  )}
                   {u.username !== me && (
                     <button type="button" className={`${button} text-danger`} onClick={() => remove(u.username)}>
                       {t("delete")}
