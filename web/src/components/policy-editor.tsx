@@ -7,7 +7,9 @@ import { diffLines } from "@/lib/diff";
 import { callCore } from "@/lib/mutate";
 import { SNIPPETS } from "@/lib/snippets";
 
-type Check = { state: "idle" | "checking" } | { state: "ok"; name: string; next: number; approval: boolean; warnings: string[] } | { state: "bad"; error: string };
+type Conflict = { what: string; resources: string[]; resolution: string };
+type Impact = { agent: string; added: Conflict[]; removed: Conflict[] };
+type Check = { state: "idle" | "checking" } | { state: "ok"; name: string; next: number; approval: boolean; warnings: string[]; impact: Impact[]; truncated: boolean } | { state: "bad"; error: string };
 
 /** YAML editor: every pause in typing asks the Core to validate (nothing is stored), and the change is shown against `base`. */
 export function PolicyEditor({ tenant, initial, base, baseLabel }: { tenant: string; initial: string; base: string | null; baseLabel: string }) {
@@ -34,8 +36,8 @@ export function PolicyEditor({ tenant, initial, base, baseLabel }: { tenant: str
     if (!yaml.trim()) return setCheck({ state: "bad", error: t("empty") });
     setCheck({ state: "checking" });
     const handle = setTimeout(async () => {
-      const r = await callCore<{ name: string; next_version: number; approval_required: boolean; warnings?: string[] }>("POST", `/v1/tenants/${encodeURIComponent(tenant)}/policies/validate`, { yaml });
-      setCheck(r.ok && r.data ? { state: "ok", name: r.data.name, next: r.data.next_version, approval: r.data.approval_required, warnings: r.data.warnings ?? [] } : { state: "bad", error: r.error ?? "?" });
+      const r = await callCore<{ name: string; next_version: number; approval_required: boolean; warnings?: string[]; impact?: Impact[]; impact_truncated?: boolean }>("POST", `/v1/tenants/${encodeURIComponent(tenant)}/policies/validate`, { yaml });
+      setCheck(r.ok && r.data ? { state: "ok", name: r.data.name, next: r.data.next_version, approval: r.data.approval_required, warnings: r.data.warnings ?? [], impact: r.data.impact ?? [], truncated: !!r.data.impact_truncated } : { state: "bad", error: r.error ?? "?" });
     }, 500);
     return () => clearTimeout(handle);
   }, [yaml, tenant, t]);
@@ -108,6 +110,30 @@ export function PolicyEditor({ tenant, initial, base, baseLabel }: { tenant: str
                 <li key={w}>{w}</li>
               ))}
             </ul>
+          </div>
+        )}
+        {/* Impact preview: the agents whose conflicts this version would add or remove. */}
+        {check.state === "ok" && check.impact.length > 0 && (
+          <div className="mt-2" data-testid="policy-impact">
+            <p className="font-medium">{t("impact", { count: check.impact.length })}</p>
+            <ul className="space-y-1 pl-1 text-xs">
+              {check.impact.map((i) => (
+                <li key={i.agent}>
+                  <span className="font-mono">{i.agent}</span>
+                  {i.added.map((c) => (
+                    <span key={`+${c.what}${c.resources.join()}`} className="block text-danger">
+                      + {c.what}: {c.resolution}
+                    </span>
+                  ))}
+                  {i.removed.map((c) => (
+                    <span key={`-${c.what}${c.resources.join()}`} className="block text-ok">
+                      − {c.what}: {c.resolution}
+                    </span>
+                  ))}
+                </li>
+              ))}
+            </ul>
+            {check.truncated && <p className="text-xs text-muted">{t("impactTruncated")}</p>}
           </div>
         )}
       </div>

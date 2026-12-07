@@ -151,7 +151,8 @@
     "variables": "Variabili",
     "changes": "Richieste di modifica",
     "acmeIssuers": "Issuer ACME",
-    "deliveries": "Consegne"
+    "deliveries": "Consegne",
+    "conflicts": "Conflitti"
   },
   "agents": {
     "title": "Agent",
@@ -273,7 +274,9 @@
     "warnings": "Da controllare prima di salvare (la policy è valida; una variabile può essere definita anche dopo):",
     "insert": "Inserisci una risorsa",
     "insertPick": "verbo…",
-    "insertNote": "Un esempio dopo la riga del cursore, dentro spec.resources; cambia i segnaposto."
+    "insertNote": "Un esempio dopo la riga del cursore, dentro spec.resources; cambia i segnaposto.",
+    "impact": "Impatto sui conflitti per {count, plural, one {# agent} other {# agent}} quando sarà attiva:",
+    "impactTruncated": "Sono stati verificati solo i primi 1000 agent."
   },
   "versionActions": {
     "comment": "Commento (obbligatorio per rifiutare)",
@@ -832,5 +835,37 @@
     "save": "Salva",
     "add": "Aggiungi consegna",
     "cancel": "Annulla"
+  },
+  "conflicts": {
+    "chain": "Catena di strategie predefinita",
+    "coreDefault": "Default del Core ({chain})",
+    "note": "Policy e risorse possono impostare una propria catena (spec.conflict, conflict della risorsa); un resolution record decide un conflitto prima di ogni strategia. Error è sempre l'ultima istanza: la chiave non viene applicata.",
+    "records": "Resolution record",
+    "what": "Conflitto",
+    "scope": "Dove",
+    "target": "Agent o gruppo",
+    "winner": "Policy vincente",
+    "reason": "Motivo",
+    "state": "Stato",
+    "none": "Nessun resolution record.",
+    "scopeTenant": "intero tenant",
+    "scopeGroup": "gruppo",
+    "scopeAgent": "agent",
+    "approvedBy": "approvato da {user}",
+    "expires": "scade il {date}",
+    "expiresAt": "Scadenza (opzionale)",
+    "states": {
+      "active": "attivo",
+      "pending": "in attesa di approvazione",
+      "expired": "scaduto"
+    },
+    "approve": "Approva",
+    "edit": "Modifica",
+    "delete": "Elimina",
+    "confirmDelete": "Eliminare il resolution record #{id}?",
+    "save": "Salva",
+    "add": "Aggiungi record",
+    "cancel": "Annulla",
+    "approvalNote": "Questo tenant richiede l'approvazione: un record nuovo o modificato è valido solo dopo l'approvazione di un'altra persona."
   }
 }

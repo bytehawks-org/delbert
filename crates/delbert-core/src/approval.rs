@@ -35,18 +35,31 @@ pub struct TenantSettings {
     /// Changes need approval by a second person: new policy versions before they go live, and
     /// writes to the tenant's artifacts and variables (change requests).
     pub approval_required: bool,
+    /// The tenant's default conflict chain (`specificity`, `priority`, `error`), before policy and
+    /// resource settings. Absent on `PUT`: unchanged; empty: back to the Core's default.
+    #[serde(default)]
+    pub conflict_strategy: Option<Vec<String>>,
+    /// The Core's default chain (`DELBERT_CONFLICT_STRATEGY`); read-only, ignored on `PUT`.
+    #[serde(default)]
+    #[schema(read_only)]
+    pub default_conflict_strategy: Vec<String>,
 }
 
 #[utoipa::path(get, path = "/v1/tenants/{tenant}/settings", tag = "tenants", security(("bearer" = [])), params(("tenant" = String, Path)),
     responses((status = 200, body = TenantSettings), (status = 404)))]
 pub async fn get_settings(State(st): State<AppState>, Authn(user): Authn, Path(tenant): Path<String>) -> ApiResult<Json<TenantSettings>> {
     let tid = user.tenant(&st.pool, &tenant, "tenants:read").await?;
-    let approval_required = sqlx::query_scalar("SELECT approval_required FROM tenants WHERE id = $1").bind(tid).fetch_one(&st.pool).await?;
-    Ok(Json(TenantSettings { approval_required }))
+    let (approval_required, chain): (bool, Option<String>) = sqlx::query_as("SELECT approval_required, conflict_strategy FROM tenants WHERE id = $1").bind(tid).fetch_one(&st.pool).await?;
+    let split = |c: String| c.split(',').map(str::to_owned).collect();
+    Ok(Json(TenantSettings {
+        approval_required,
+        conflict_strategy: chain.map(split),
+        default_conflict_strategy: split(crate::compile::chain_text(&st.strategies)),
+    }))
 }
 
 #[utoipa::path(put, path = "/v1/tenants/{tenant}/settings", tag = "tenants", security(("bearer" = [])), request_body = TenantSettings, params(("tenant" = String, Path)),
-    responses((status = 204), (status = 403), (status = 404), (status = 409, description = "Versions are waiting for approval")))]
+    responses((status = 204), (status = 403), (status = 404), (status = 409, description = "Versions are waiting for approval"), (status = 422, description = "Unknown conflict strategy")))]
 pub async fn put_settings(State(st): State<AppState>, Authn(user): Authn, Path(tenant): Path<String>, Json(body): Json<TenantSettings>) -> ApiResult<StatusCode> {
     let tid = user.tenant(&st.pool, &tenant, "tenants:settings").await?;
     let mut tx = st.pool.begin().await?;
@@ -60,8 +73,22 @@ pub async fn put_settings(State(st): State<AppState>, Authn(user): Authn, Path(t
         }
     }
     sqlx::query("UPDATE tenants SET approval_required = $2 WHERE id = $1").bind(tid).bind(body.approval_required).execute(&mut *tx).await?;
-    audit::append(&mut tx, &NewEvent { tenant_id: Some(tid), actor: &user.username, action: "tenant.settings", target: Some(&tenant), outcome: "ok", details: json!({ "approval_required": body.approval_required }) }).await?;
+    let mut details = json!({ "approval_required": body.approval_required });
+    if let Some(chain) = &body.conflict_strategy {
+        let text = if chain.is_empty() {
+            None
+        } else {
+            let parsed = crate::compile::parse_chain(&chain.join(",")).map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e))?;
+            Some(crate::compile::chain_text(&parsed))
+        };
+        sqlx::query("UPDATE tenants SET conflict_strategy = $2 WHERE id = $1").bind(tid).bind(&text).execute(&mut *tx).await?;
+        details["conflict_strategy"] = json!(text);
+    }
+    audit::append(&mut tx, &NewEvent { tenant_id: Some(tid), actor: &user.username, action: "tenant.settings", target: Some(&tenant), outcome: "ok", details }).await?;
     tx.commit().await?;
+    if body.conflict_strategy.is_some() {
+        notify_tenant(&st, &tenant, tid).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -74,7 +101,7 @@ pub(crate) async fn count_submitted(tx: &mut Tx<'_>, tid: Uuid) -> ApiResult<i64
     .bind(tid)
     .fetch_one(&mut **tx)
     .await?;
-    Ok(versions + crate::changes::count_open(tx, Some(tid)).await?)
+    Ok(versions + crate::changes::count_open(tx, Some(tid)).await? + crate::resolutions::count_pending(tx, tid).await?)
 }
 
 // --- versions ----------------------------------------------------------------------------

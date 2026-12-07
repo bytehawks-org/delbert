@@ -33,8 +33,9 @@ const ALLOWED: Record<string, RegExp[]> = {
     new RegExp(`^(${T}|/v1/globals)/changes/\\d+/(approve|reject|withdraw)$`),
     new RegExp(`^/v1/users/${SEG}/tokens$`),
     new RegExp(`^/v1/(secrets/reseal|audit/anchors)$`),
+    new RegExp(`^${T}/resolutions(/\\d+/approve)?$`),
   ],
-  PUT: [new RegExp(`^${T}/(settings|assignments/${SEG})$`), new RegExp(`^${T}/(secrets|acme-issuers|deliveries)/${SEG}$`), new RegExp(`^${T}/secrets/${SEG}/acme$`), new RegExp(`^${T}/(artifacts|variables)/${SEG}$`), new RegExp(`^/v1/globals/(artifacts|variables)/${SEG}$`), new RegExp(`^/v1/globals/settings$`), new RegExp(`^/v1/(users|roles|sso/providers|content/sources)/${SEG}$`), new RegExp(`^${T}/agents/${SEG}$`)],
+  PUT: [new RegExp(`^${T}/resolutions/\\d+$`), new RegExp(`^${T}/(settings|assignments/${SEG})$`), new RegExp(`^${T}/(secrets|acme-issuers|deliveries)/${SEG}$`), new RegExp(`^${T}/secrets/${SEG}/acme$`), new RegExp(`^${T}/(artifacts|variables)/${SEG}$`), new RegExp(`^/v1/globals/(artifacts|variables)/${SEG}$`), new RegExp(`^/v1/globals/settings$`), new RegExp(`^/v1/(users|roles|sso/providers|content/sources)/${SEG}$`), new RegExp(`^${T}/agents/${SEG}$`)],
   DELETE: [
     new RegExp(`^${T}/enrollment-keys/${SEG}$`),
     new RegExp(`^${T}/(secrets|variables|acme-issuers|deliveries|artifacts|policies)/${SEG}$`),
@@ -44,6 +45,7 @@ const ALLOWED: Record<string, RegExp[]> = {
     new RegExp(`^${T}/agents/${SEG}$`),
     new RegExp(`^${T}/agents/${SEG}/remediation/force$`),
     new RegExp(`^${T}/certificates/[0-9]+$`),
+    new RegExp(`^${T}/resolutions/\\d+$`),
     new RegExp(`^/v1/users/${SEG}/(mfa|sessions)$`),
     new RegExp(`^/v1/me/(tokens|sessions)/${SEG}$`),
     new RegExp(`^/v1/users/${SEG}/tokens/${SEG}$`),

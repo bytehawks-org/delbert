@@ -12,15 +12,10 @@ use delbert_wire::ArtifactRef;
 use serde::Serialize;
 use serde_json::Value;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Strategy {
-    /// Neither side is applied. Always the implicit last resort.
-    Error,
-    /// The policy with the higher `spec.priority` wins; ties fall through.
-    Priority,
-}
+/// A strategy of the conflict chain; the names are the ones the policy YAML uses.
+pub use delbert_policy::ConflictStrategy as Strategy;
 
-/// Parse a comma-separated chain such as `priority,error`.
+/// Parse a comma-separated chain such as `specificity,priority,error`.
 pub fn parse_chain(text: &str) -> Result<Vec<Strategy>, String> {
     text.split(',')
         .map(str::trim)
@@ -28,9 +23,35 @@ pub fn parse_chain(text: &str) -> Result<Vec<Strategy>, String> {
         .map(|s| match s {
             "error" => Ok(Strategy::Error),
             "priority" => Ok(Strategy::Priority),
-            other => Err(format!("unknown conflict strategy '{other}' (supported: priority, error)")),
+            "specificity" => Ok(Strategy::Specificity),
+            other => Err(format!("unknown conflict strategy '{other}' (supported: specificity, priority, error)")),
         })
         .collect()
+}
+
+/// The chain as text, the inverse of [`parse_chain`].
+pub fn chain_text(chain: &[Strategy]) -> String {
+    chain.iter().map(|s| name(*s)).collect::<Vec<_>>().join(",")
+}
+
+fn name(s: Strategy) -> &'static str {
+    match s {
+        Strategy::Error => "error",
+        Strategy::Priority => "priority",
+        Strategy::Specificity => "specificity",
+    }
+}
+
+/// How specifically a policy targets the agent being compiled (`specificity` strategy).
+pub mod specificity {
+    /// The policy names the agent in `target.agents`.
+    pub const AGENT: u8 = 3;
+    /// Reserved for dynamic groups (`target.when`, not supported yet).
+    pub const DYNAMIC_GROUP: u8 = 2;
+    /// The policy reaches the agent through one of its groups.
+    pub const GROUP: u8 = 1;
+    /// The policy targets the whole tenant.
+    pub const TENANT: u8 = 0;
 }
 
 pub struct PolicyInput {
@@ -40,6 +61,39 @@ pub struct PolicyInput {
     pub secrets: Vec<String>,
     pub vars: BTreeMap<String, Value>,
     pub resources: Vec<Resource>,
+    /// See [`specificity`].
+    pub specificity: u8,
+    /// The policy's own chain (`spec.conflict.strategy`).
+    pub chain: Option<Vec<Strategy>>,
+}
+
+impl PolicyInput {
+    pub fn new(name: impl Into<String>, spec: delbert_policy::Spec, specificity: u8) -> Self {
+        PolicyInput {
+            name: name.into(),
+            priority: spec.priority.unwrap_or(0),
+            secrets: spec.secrets,
+            vars: spec.vars,
+            resources: spec.resources,
+            specificity,
+            chain: spec.conflict.map(|c| c.strategy),
+        }
+    }
+}
+
+/// An administrator's decision for one conflict (a resolution record), already narrowed to the
+/// agent being compiled: the policy named `winner` keeps the conflicting key.
+#[derive(Debug, Clone)]
+pub struct Decision {
+    pub id: i64,
+    pub winner: String,
+}
+
+/// What resolves conflicts: the default chain (tenant setting, else the Core's) and the resolution
+/// records, by conflict (`Conflict.what`). Policy and resource settings come in the inputs.
+pub struct Rules<'a> {
+    pub chain: &'a [Strategy],
+    pub decisions: &'a BTreeMap<String, Decision>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, utoipa::ToSchema)]
@@ -71,6 +125,8 @@ fn artifact_names(r: &Resource) -> Vec<&str> {
 struct Entry {
     policy: usize,
     priority: i64,
+    /// Level of the chain's setting (2 resource, 1 policy, 0 none) and the chain.
+    chain: (u8, Option<Vec<Strategy>>),
     res: Resource,
     removed: bool,
 }
@@ -87,13 +143,60 @@ fn same_desired(a: &Resource, b: &Resource) -> bool {
 
 /// `catalog` holds the artifacts that exist (latest version of each name).
 pub fn compile(inputs: &[PolicyInput], chain: &[Strategy], catalog: &BTreeMap<String, ArtifactRef>) -> Compiled {
-    compile_with(inputs, chain, catalog, &|_| None)
+    compile_with(inputs, &Rules { chain, decisions: &BTreeMap::new() }, catalog, &|_| None)
 }
 
-/// Like [`compile`], with `refuse`: a check of each resource on its own (for example a
-/// `certificate` whose issuer is missing). `Some((what, why))` leaves the resource, and its
-/// dependents, out with a conflict.
-pub fn compile_with(inputs: &[PolicyInput], chain: &[Strategy], catalog: &BTreeMap<String, ArtifactRef>, refuse: &dyn Fn(&Resource) -> Option<(String, String)>) -> Compiled {
+/// One side of a conflict, for [`decide`].
+struct Side<'a> {
+    policy: &'a str,
+    specificity: u8,
+    priority: i64,
+}
+
+/// The chain that applies to a conflict: the setting of the most specific level present on any
+/// side (resource over policy over the default). Sides on that level that disagree: `None`
+/// (fail closed).
+fn pick_chain<'a>(sides: &[&'a (u8, Option<Vec<Strategy>>)], default: &'a [Strategy]) -> Option<&'a [Strategy]> {
+    let top = sides.iter().map(|s| s.0).max().unwrap_or(0);
+    if top == 0 {
+        return Some(default);
+    }
+    let mut chains = sides.iter().filter(|s| s.0 == top).filter_map(|s| s.1.as_deref());
+    let first = chains.next()?;
+    chains.all(|c| c == first).then_some(first)
+}
+
+/// Resolve a conflict: a resolution record that names one of the sides' policies wins; otherwise the
+/// chain narrows the sides strategy by strategy until one is left. Returns the winner and what
+/// decided, or `None` (neither is applied).
+fn decide(sides: &[Side], chain: &[Strategy], decision: Option<&Decision>) -> Option<(usize, String)> {
+    if let Some(d) = decision
+        && let Some(i) = sides.iter().position(|s| s.policy == d.winner)
+    {
+        return Some((i, format!("record #{}", d.id)));
+    }
+    let mut alive: Vec<usize> = (0..sides.len()).collect();
+    for strategy in chain {
+        let key = |i: &usize| match strategy {
+            Strategy::Specificity => i64::from(sides[*i].specificity),
+            _ => sides[*i].priority,
+        };
+        if *strategy == Strategy::Error {
+            break;
+        }
+        let best = alive.iter().map(key).max()?;
+        alive.retain(|i| key(i) == best);
+        if alive.len() == 1 {
+            return Some((alive[0], name(*strategy).to_owned()));
+        }
+    }
+    None
+}
+
+/// Like [`compile`], with resolution records and `refuse`: a check of each resource on its own
+/// (for example a `certificate` whose issuer is missing). `Some((what, why))` leaves the resource,
+/// and its dependents, out with a conflict.
+pub fn compile_with(inputs: &[PolicyInput], rules: &Rules, catalog: &BTreeMap<String, ArtifactRef>, refuse: &dyn Fn(&Resource) -> Option<(String, String)>) -> Compiled {
     let mut inputs: Vec<&PolicyInput> = inputs.iter().collect();
     inputs.sort_by(|a, b| a.name.cmp(&b.name));
 
@@ -105,7 +208,14 @@ pub fn compile_with(inputs: &[PolicyInput], chain: &[Strategy], catalog: &BTreeM
             res.id = qualify(&p.name, &r.id);
             res.depends_on = r.depends_on.iter().map(|d| qualify(&p.name, d)).collect();
             res.notify = r.notify.iter().map(|d| qualify(&p.name, d)).collect();
-            entries.push(Entry { policy: pi, priority: p.priority, res, removed: false });
+            // Conflict settings are for the Core only: the agent never sees them.
+            let own = res.conflict.take().unwrap_or_default();
+            let chain = match (own.strategy, &p.chain) {
+                (Some(c), _) => (2, Some(c)),
+                (None, Some(c)) => (1, Some(c.clone())),
+                (None, None) => (0, None),
+            };
+            entries.push(Entry { policy: pi, priority: own.priority.unwrap_or(p.priority), chain, res, removed: false });
         }
     }
 
@@ -134,10 +244,10 @@ pub fn compile_with(inputs: &[PolicyInput], chain: &[Strategy], catalog: &BTreeM
                 continue;
             }
             let Some(what) = clash(&a.res, &b.res) else { continue };
-            let (ids, ids_pair) = ((a.res.id.clone(), b.res.id.clone()), [a.res.id.clone(), b.res.id.clone()]);
+            let ids_pair = [a.res.id.clone(), b.res.id.clone()];
 
             if same_desired(&a.res, &b.res) {
-                alias.insert(ids.1.clone(), ids.0.clone());
+                alias.insert(ids_pair[1].clone(), ids_pair[0].clone());
                 entries[j].removed = true;
                 continue;
             }
@@ -149,24 +259,26 @@ pub fn compile_with(inputs: &[PolicyInput], chain: &[Strategy], catalog: &BTreeM
                 continue;
             }
 
-            let mut resolution = None;
-            for strategy in chain {
-                match strategy {
-                    Strategy::Priority if a.priority != b.priority => {
-                        let (winner, loser) = if a.priority > b.priority { (i, j) } else { (j, i) };
-                        resolution = Some(format!("priority: kept {}", entries[winner].res.id));
-                        entries[loser].removed = true;
-                        break;
-                    }
-                    Strategy::Priority => {}
-                    Strategy::Error => break,
+            let side = |e: &Entry| Side { policy: &inputs[e.policy].name, specificity: inputs[e.policy].specificity, priority: e.priority };
+            let resolution = match pick_chain(&[&a.chain, &b.chain], rules.chain) {
+                None => {
+                    entries[i].removed = true;
+                    entries[j].removed = true;
+                    "error: the two sides set different conflict strategies".to_string()
                 }
-            }
-            let resolution = resolution.unwrap_or_else(|| {
-                entries[i].removed = true;
-                entries[j].removed = true;
-                "error: neither applied".to_string()
-            });
+                Some(chain) => match decide(&[side(a), side(b)], chain, rules.decisions.get(&what)) {
+                    Some((w, by)) => {
+                        let (winner, loser) = if w == 0 { (i, j) } else { (j, i) };
+                        entries[loser].removed = true;
+                        format!("{by}: kept {}", entries[winner].res.id)
+                    }
+                    None => {
+                        entries[i].removed = true;
+                        entries[j].removed = true;
+                        "error: neither applied".to_string()
+                    }
+                },
+            };
             conflicts.push(Conflict { what, resources: ids_pair.to_vec(), resolution });
         }
     }
@@ -198,34 +310,34 @@ pub fn compile_with(inputs: &[PolicyInput], chain: &[Strategy], catalog: &BTreeM
         r.notify.retain(|n| !dead.contains(n));
     }
 
-    // Variables: same key with different values is a conflict too.
+    // Variables: same key with different values is a conflict too, resolved the same way (policy
+    // settings only: variables have no resource).
     let mut vars = BTreeMap::new();
-    let mut by_key: BTreeMap<&String, Vec<(i64, &String, &Value)>> = BTreeMap::new();
+    let mut by_key: BTreeMap<&String, Vec<(&PolicyInput, &Value)>> = BTreeMap::new();
     for p in &inputs {
         for (k, v) in &p.vars {
-            by_key.entry(k).or_default().push((p.priority, &p.name, v));
+            by_key.entry(k).or_default().push((p, v));
         }
     }
-    for (key, mut defs) in by_key {
-        if defs.iter().all(|(_, _, v)| *v == defs[0].2) {
-            vars.insert(key.clone(), defs[0].2.clone());
+    for (key, defs) in by_key {
+        if defs.iter().all(|(_, v)| *v == defs[0].1) {
+            vars.insert(key.clone(), defs[0].1.clone());
             continue;
         }
-        defs.sort_by(|a, b| b.0.cmp(&a.0));
-        let by_priority = chain.contains(&Strategy::Priority) && defs[0].0 != defs[1].0;
-        let (resolution, kept) = if by_priority {
-            (format!("priority: kept value from {}", defs[0].1), Some(defs[0].2))
-        } else {
-            ("error: variable not set".to_string(), None)
+        let what = format!("variable '{key}'");
+        let levels: Vec<(u8, Option<Vec<Strategy>>)> = defs.iter().map(|(p, _)| (u8::from(p.chain.is_some()), p.chain.clone())).collect();
+        let sides: Vec<Side> = defs.iter().map(|(p, _)| Side { policy: &p.name, specificity: p.specificity, priority: p.priority }).collect();
+        let resolution = match pick_chain(&levels.iter().collect::<Vec<_>>(), rules.chain) {
+            None => "error: the policies set different conflict strategies".to_string(),
+            Some(chain) => match decide(&sides, chain, rules.decisions.get(&what)) {
+                Some((w, by)) => {
+                    vars.insert(key.clone(), defs[w].1.clone());
+                    format!("{by}: kept value from {}", defs[w].0.name)
+                }
+                None => "error: variable not set".to_string(),
+            },
         };
-        if let Some(v) = kept {
-            vars.insert(key.clone(), v.clone());
-        }
-        conflicts.push(Conflict {
-            what: format!("variable '{key}'"),
-            resources: defs.iter().map(|d| d.1.clone()).collect(),
-            resolution,
-        });
+        conflicts.push(Conflict { what, resources: defs.iter().map(|d| d.0.name.clone()).collect(), resolution });
     }
 
     let artifacts = resources
@@ -253,7 +365,7 @@ mod tests {
             "apiVersion: delbert/v1\nkind: Policy\nmetadata: {{ name: {name}, tenant: t }}\nspec:\n  resources:\n{yaml_resources}"
         );
         let p = delbert_policy::from_yaml(&yaml).unwrap();
-        PolicyInput { name: name.into(), priority, secrets: p.spec.secrets, vars: p.spec.vars, resources: p.spec.resources }
+        PolicyInput { priority, ..PolicyInput::new(name, p.spec, specificity::TENANT) }
     }
 
     fn ids(c: &Compiled) -> Vec<&str> {
@@ -349,7 +461,9 @@ mod tests {
     #[test]
     fn parse_chain_rejects_unknown_strategies() {
         assert_eq!(parse_chain("priority, error").unwrap(), vec![Strategy::Priority, Strategy::Error]);
-        assert!(parse_chain("specificity").is_err());
+        assert_eq!(parse_chain("specificity").unwrap(), vec![Strategy::Specificity]);
+        assert!(parse_chain("merge").is_err());
+        assert_eq!(chain_text(&[Strategy::Specificity, Strategy::Error]), "specificity,error");
     }
 
     #[test]
@@ -362,5 +476,62 @@ mod tests {
         // Without a condition on one side the usual rule applies.
         let c = compile(&[input("a", 0, &w("facts.os_family == 'debian'", "d")), input("b", 0, A)], &[Strategy::Error]);
         assert_eq!(c.conflicts[0].resolution, "error: neither applied");
+    }
+
+    #[test]
+    fn specificity_prefers_the_policy_that_names_the_agent() {
+        let chain = [Strategy::Specificity, Strategy::Priority, Strategy::Error];
+        let mut host = input("host", 0, B_DIFF);
+        host.specificity = specificity::AGENT;
+        let mut group = input("group", 9, "    - id: g\n      copy: { content: \"g\\n\", dest: /etc/motd }\n");
+        group.specificity = specificity::GROUP;
+        let c = compile(&[input("base", 50, A), group, host], &chain);
+        assert_eq!(ids(&c), vec!["host/motd2"]);
+        // Pairwise: the group policy beats the tenant one, the host policy beats it in turn.
+        let got: Vec<&str> = c.conflicts.iter().map(|x| x.resolution.as_str()).collect();
+        assert_eq!(got, ["specificity: kept group/g", "specificity: kept host/motd2"]);
+        // A tie in specificity falls through to the next strategy.
+        let c = compile(&[input("a", 1, A), input("b", 5, B_DIFF)], &chain);
+        assert_eq!(c.conflicts[0].resolution, "priority: kept b/motd2");
+    }
+
+    #[test]
+    fn resource_settings_beat_policy_settings_beat_the_default() {
+        let strong = "    - id: motd\n      conflict: { strategy: [priority], priority: 100 }\n      copy: { content: \"x\\n\", dest: /etc/motd }\n";
+        // The default chain is `error`, but the resource asks for `priority` and outranks the other side.
+        let c = compile(&[input("a", 0, strong), input("b", 5, B_DIFF)], &[Strategy::Error]);
+        assert_eq!(ids(&c), vec!["a/motd"]);
+        assert!(c.resources[0].conflict.is_none(), "settings never reach the agent");
+        // Policy level: a chain set on the policy applies when no resource sets one.
+        let mut b = input("b", 5, B_DIFF);
+        b.chain = Some(vec![Strategy::Priority]);
+        assert_eq!(ids(&compile(&[input("a", 1, A), b], &[Strategy::Error])), vec!["b/motd2"]);
+        // Two policies that disagree on the chain: fail closed.
+        let (mut a, mut b) = (input("a", 1, A), input("b", 5, B_DIFF));
+        a.chain = Some(vec![Strategy::Specificity]);
+        b.chain = Some(vec![Strategy::Priority]);
+        let c = compile(&[a, b], &[Strategy::Error]);
+        assert!(ids(&c).is_empty());
+        assert!(c.conflicts[0].resolution.contains("different conflict strategies"));
+    }
+
+    #[test]
+    fn a_resolution_record_decides_before_any_strategy() {
+        let decisions = BTreeMap::from([("path '/etc/motd'".to_string(), Decision { id: 7, winner: "a".into() })]);
+        let rules = Rules { chain: &[Strategy::Priority, Strategy::Error], decisions: &decisions };
+        let c = compile_with(&[input("a", 1, A), input("b", 5, B_DIFF)], &rules, &BTreeMap::new(), &|_| None);
+        assert_eq!(ids(&c), vec!["a/motd"]);
+        assert_eq!(c.conflicts[0].resolution, "record #7: kept a/motd");
+        // A record naming a policy that is not a side is ignored.
+        let other = BTreeMap::from([("path '/etc/motd'".to_string(), Decision { id: 8, winner: "zzz".into() })]);
+        let c = compile_with(&[input("a", 1, A), input("b", 5, B_DIFF)], &Rules { chain: &[Strategy::Error], decisions: &other }, &BTreeMap::new(), &|_| None);
+        assert!(ids(&c).is_empty());
+        // Variables too.
+        let (mut a, mut b) = (input("a", 1, A), input("b", 5, "    - id: x\n      file: { path: /etc/x }\n"));
+        a.vars.insert("port".into(), serde_json::json!(80));
+        b.vars.insert("port".into(), serde_json::json!(8080));
+        let vars = BTreeMap::from([("variable 'port'".to_string(), Decision { id: 9, winner: "a".into() })]);
+        let c = compile_with(&[a, b], &Rules { chain: &[Strategy::Error], decisions: &vars }, &BTreeMap::new(), &|_| None);
+        assert_eq!(c.vars["port"], 80);
     }
 }

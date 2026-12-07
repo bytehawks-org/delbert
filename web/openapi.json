@@ -5103,7 +5103,7 @@
         "tags": [
           "policies"
         ],
-        "description": "Runs the checks of a save without storing anything or writing audit events. Requires `policies:write`.",
+        "description": "Runs the checks of a save without storing anything or writing audit events, and previews the conflicts the version would add or remove on each agent. Requires `policies:write`.",
         "operationId": "validate_policy_dry_run",
         "parameters": [
           {
@@ -5685,6 +5685,252 @@
           },
           "409": {
             "description": "Not allowed in the current state"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/resolutions": {
+      "get": {
+        "tags": [
+          "policies"
+        ],
+        "description": "Requires `policies:read`.",
+        "operationId": "list_resolutions",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ResolutionOut"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "policies"
+        ],
+        "description": "Requires `policies:write`. Pending when the tenant requires approval, active otherwise.",
+        "operationId": "create_resolution",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewResolution"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolutionOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/resolutions/{id}": {
+      "put": {
+        "tags": [
+          "policies"
+        ],
+        "description": "Requires `policies:write`. A change waits for approval again when the tenant requires it.",
+        "operationId": "update_resolution",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewResolution"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolutionOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "policies"
+        ],
+        "description": "Requires `policies:write`.",
+        "operationId": "delete_resolution",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{tenant}/resolutions/{id}/approve": {
+      "post": {
+        "tags": [
+          "policies"
+        ],
+        "description": "Requires `policies:approve`; not the author.",
+        "operationId": "approve_resolution",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolutionOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "Already active"
           }
         },
         "security": [
@@ -6349,6 +6595,9 @@
           },
           "409": {
             "description": "Versions are waiting for approval"
+          },
+          "422": {
+            "description": "Unknown conflict strategy"
           }
         },
         "security": [
@@ -7155,7 +7404,7 @@
               "string",
               "null"
             ],
-            "description": "Where it comes from: `manual`, or `sso:<provider>` (rewritten by each login through that\nprovider, from its group mappings). Read-only: an SSO assignment sent back in a write is\nskipped, and a write never removes one."
+            "description": "Where it comes from: absent (manual) or `sso:<provider>` (rewritten by each login through that\nprovider, from its group mappings). Read-only: an SSO assignment sent back in a write is\nskipped, and a write never removes one."
           },
           "tenant": {
             "type": [
@@ -8164,6 +8413,34 @@
           }
         }
       },
+      "Impact": {
+        "type": "object",
+        "description": "How one agent's conflicts would change.",
+        "required": [
+          "agent",
+          "added",
+          "removed"
+        ],
+        "properties": {
+          "added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Conflict"
+            },
+            "description": "Conflicts it would have and does not have now."
+          },
+          "agent": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Conflict"
+            },
+            "description": "Conflicts it has now and would not have."
+          }
+        }
+      },
       "ImportBody": {
         "type": "object",
         "description": "A certificate with its key, from elsewhere. Exactly one of `pem` and `pkcs12`.",
@@ -8531,6 +8808,40 @@
           }
         }
       },
+      "NewResolution": {
+        "type": "object",
+        "required": [
+          "what",
+          "scope",
+          "winner",
+          "reason"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds, in the future."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          },
+          "winner": {
+            "type": "string"
+          }
+        }
+      },
       "NewTenant": {
         "type": "object",
         "required": [
@@ -8690,6 +9001,17 @@
           "approval_required": {
             "type": "boolean",
             "description": "A save creates a draft that needs approval (otherwise it goes live at once)."
+          },
+          "impact": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Impact"
+            },
+            "description": "Conflict impact once this version is live: the agents whose conflicts would change (at\nmost `IMPACT_AGENTS` agents are compiled)."
+          },
+          "impact_truncated": {
+            "type": "boolean",
+            "description": "More agents than `IMPACT_AGENTS`: the preview covers only the first ones by name."
           },
           "name": {
             "type": "string"
@@ -9159,6 +9481,70 @@
             "description": "`global`, `tenant`, `group:<name>` or `agent:<name>`."
           },
           "value": {}
+        }
+      },
+      "ResolutionOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "what",
+          "scope",
+          "target",
+          "winner",
+          "reason",
+          "created_by",
+          "created_at",
+          "state"
+        ],
+        "properties": {
+          "approved_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds; absent: no expiry."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "description": "`agent`, `group` or `tenant`."
+          },
+          "state": {
+            "type": "string",
+            "description": "`pending` (waits for approval), `active` or `expired`."
+          },
+          "target": {
+            "type": "string",
+            "description": "The agent or the group; empty for `tenant`."
+          },
+          "what": {
+            "type": "string",
+            "description": "The conflict, as `conflicts[].what` reports it."
+          },
+          "winner": {
+            "type": "string",
+            "description": "The policy that keeps the key."
+          }
         }
       },
       "Resolved": {
@@ -10051,6 +10437,24 @@
           "approval_required": {
             "type": "boolean",
             "description": "Changes need approval by a second person: new policy versions before they go live, and\nwrites to the tenant's artifacts and variables (change requests)."
+          },
+          "conflict_strategy": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The tenant's default conflict chain (`specificity`, `priority`, `error`), before policy and\nresource settings. Absent on `PUT`: unchanged; empty: back to the Core's default."
+          },
+          "default_conflict_strategy": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "readOnly": true
+            },
+            "description": "The Core's default chain (`DELBERT_CONFLICT_STRATEGY`); read-only, ignored on `PUT`."
           }
         }
       },

@@ -151,7 +151,8 @@
     "variables": "Variables",
     "changes": "Change requests",
     "acmeIssuers": "ACME issuers",
-    "deliveries": "Deliveries"
+    "deliveries": "Deliveries",
+    "conflicts": "Conflicts"
   },
   "agents": {
     "title": "Agents",
@@ -273,7 +274,9 @@
     "warnings": "Worth a look before saving (the policy is valid; a variable may also be defined later):",
     "insert": "Insert a resource",
     "insertPick": "verb…",
-    "insertNote": "An example after the cursor's line, inside spec.resources; change the placeholders."
+    "insertNote": "An example after the cursor's line, inside spec.resources; change the placeholders.",
+    "impact": "Conflict impact on {count, plural, one {# agent} other {# agents}} once live:",
+    "impactTruncated": "Only the first 1000 agents were checked."
   },
   "versionActions": {
     "comment": "Comment (required to reject)",
@@ -832,5 +835,37 @@
     "save": "Save",
     "add": "Add delivery",
     "cancel": "Cancel"
+  },
+  "conflicts": {
+    "chain": "Default strategy chain",
+    "coreDefault": "Core default ({chain})",
+    "note": "Policies and resources can set their own chain (spec.conflict, resource conflict); a resolution record decides one conflict before any strategy. Error is always the last resort: the key is not applied.",
+    "records": "Resolution records",
+    "what": "Conflict",
+    "scope": "Where",
+    "target": "Agent or group",
+    "winner": "Winning policy",
+    "reason": "Reason",
+    "state": "State",
+    "none": "No resolution records.",
+    "scopeTenant": "whole tenant",
+    "scopeGroup": "group",
+    "scopeAgent": "agent",
+    "approvedBy": "approved by {user}",
+    "expires": "expires {date}",
+    "expiresAt": "Expires (optional)",
+    "states": {
+      "active": "active",
+      "pending": "waiting for approval",
+      "expired": "expired"
+    },
+    "approve": "Approve",
+    "edit": "Edit",
+    "delete": "Delete",
+    "confirmDelete": "Delete resolution record #{id}?",
+    "save": "Save",
+    "add": "Add record",
+    "cancel": "Cancel",
+    "approvalNote": "This tenant requires approval: a new or changed record is in force only after another person approves it."
   }
 }

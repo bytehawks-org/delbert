@@ -356,6 +356,9 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tenants/{tenant}/policies/validate", post(validate_policy_dry_run))
         .route("/v1/tenants/{tenant}/policies/{name}", get(get_policy).delete(delete_policy))
         .route("/v1/tenants/{tenant}/settings", get(approval::get_settings).put(approval::put_settings))
+        .route("/v1/tenants/{tenant}/resolutions", get(crate::resolutions::list).post(crate::resolutions::create))
+        .route("/v1/tenants/{tenant}/resolutions/{id}", axum::routing::put(crate::resolutions::update).delete(crate::resolutions::delete))
+        .route("/v1/tenants/{tenant}/resolutions/{id}/approve", post(crate::resolutions::approve))
         .route("/v1/tenants/{tenant}/policies/{name}/versions", get(approval::list_versions))
         .route("/v1/tenants/{tenant}/policies/{name}/versions/{version}", get(approval::get_version))
         .route("/v1/tenants/{tenant}/policies/{name}/versions/{version}/submit", post(approval::submit))
@@ -806,10 +809,48 @@ pub struct PolicyCheck {
     /// The warnings a save would return (see `PolicyVersionOut.warnings`).
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// Conflict impact once this version is live: the agents whose conflicts would change (at
+    /// most `IMPACT_AGENTS` agents are compiled).
+    #[serde(default)]
+    pub impact: Vec<Impact>,
+    /// More agents than `IMPACT_AGENTS`: the preview covers only the first ones by name.
+    #[serde(default)]
+    pub impact_truncated: bool,
+}
+
+/// How one agent's conflicts would change.
+#[derive(Serialize, ToSchema)]
+pub struct Impact {
+    pub agent: String,
+    /// Conflicts it would have and does not have now.
+    pub added: Vec<Conflict>,
+    /// Conflicts it has now and would not have.
+    pub removed: Vec<Conflict>,
+}
+
+/// Agents an impact preview compiles at most.
+pub const IMPACT_AGENTS: i64 = 1000;
+
+/// The agents whose conflicts change when `candidate` goes live.
+pub(crate) async fn impact(st: &AppState, tid: Uuid, candidate: &delbert_policy::Policy) -> ApiResult<(Vec<Impact>, bool)> {
+    let ctx = load_context(st, tid).await?;
+    let agents: Vec<(String, Vec<String>)> = sqlx::query_as("SELECT name, groups FROM agents WHERE tenant_id = $1 ORDER BY name LIMIT $2").bind(tid).bind(IMPACT_AGENTS + 1).fetch_all(&st.pool).await?;
+    let truncated = agents.len() as i64 > IMPACT_AGENTS;
+    let mut out = Vec::new();
+    for (agent, groups) in agents.into_iter().take(IMPACT_AGENTS as usize) {
+        let before = compile_agent(&ctx, &agent, &groups, None)?.conflicts;
+        let after = compile_agent(&ctx, &agent, &groups, Some(candidate))?.conflicts;
+        let added: Vec<Conflict> = after.iter().filter(|c| !before.contains(c)).cloned().collect();
+        let removed: Vec<Conflict> = before.into_iter().filter(|c| !after.contains(c)).collect();
+        if !added.is_empty() || !removed.is_empty() {
+            out.push(Impact { agent, added, removed });
+        }
+    }
+    Ok((out, truncated))
 }
 
 #[utoipa::path(post, path = "/v1/tenants/{tenant}/policies/validate", tag = "policies", security(("bearer" = [])), request_body = NewPolicy,
-    description = "Runs the checks of a save without storing anything or writing audit events. Requires `policies:write`.",
+    description = "Runs the checks of a save without storing anything or writing audit events, and previews the conflicts the version would add or remove on each agent. Requires `policies:write`.",
     params(("tenant" = String, Path)), responses((status = 200, body = PolicyCheck), (status = 404), (status = 409, description = "Owned by a content source"), (status = 422, description = "Invalid policy")))]
 pub async fn validate_policy_dry_run(State(st): State<AppState>, Authn(user): Authn, Path(tenant): Path<String>, Json(body): Json<NewPolicy>) -> ApiResult<Json<PolicyCheck>> {
     let tid = user.tenant(&st.pool, &tenant, "policies:write").await?;
@@ -822,7 +863,9 @@ pub async fn validate_policy_dry_run(State(st): State<AppState>, Authn(user): Au
         .await?;
     let approval_required: bool = sqlx::query_scalar("SELECT approval_required FROM tenants WHERE id = $1").bind(tid).fetch_one(&st.pool).await?;
     let warnings = crate::variables::policy_warnings(&st, tid, &body.yaml).await;
-    Ok(Json(PolicyCheck { name, next_version, approval_required, warnings }))
+    let candidate = delbert_policy::from_yaml(&body.yaml).map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
+    let (impact, impact_truncated) = impact(&st, tid, &candidate).await?;
+    Ok(Json(PolicyCheck { name, next_version, approval_required, warnings, impact, impact_truncated }))
 }
 
 /// Parse and check a policy for a tenant; returns its name.
@@ -963,9 +1006,18 @@ pub async fn effective(State(st): State<AppState>, Authn(user): Authn, Path((ten
     Ok(Json(issue(&st, tenant, agent, &user.username).await?))
 }
 
-/// Compile the active policies that target an agent, with the artifact catalog (global and
-/// tenant) and the agent's resolved variables applied. Shared by `issue` and the render preview.
-pub(crate) async fn compile_for(st: &AppState, tid: Uuid, agent: &str, groups: &[String]) -> ApiResult<compile::Compiled> {
+/// What compiling a tenant's agents needs from the database, loaded once (an issue reads it for one
+/// agent, an impact preview for all of them).
+pub(crate) struct TenantContext {
+    policies: Vec<(String, delbert_policy::Policy)>,
+    catalog: std::collections::BTreeMap<String, delbert_wire::ArtifactRef>,
+    issuers: std::collections::BTreeMap<String, delbert_wire::AcmeIssuer>,
+    /// The tenant's default chain, else the Core's.
+    chain: Vec<compile::Strategy>,
+    records: Vec<(String, String, String, String, i64)>,
+}
+
+pub(crate) async fn load_context(st: &AppState, tid: Uuid) -> ApiResult<TenantContext> {
     let sources: Vec<(String, String)> = sqlx::query_as(
         "SELECT p.name, v.yaml FROM policies p \
          JOIN policy_versions v ON v.policy_id = p.id AND v.version = p.active_version \
@@ -974,29 +1026,71 @@ pub(crate) async fn compile_for(st: &AppState, tid: Uuid, agent: &str, groups: &
     .bind(tid)
     .fetch_all(&st.pool)
     .await?;
-
-    let mut inputs = Vec::new();
+    let mut policies = Vec::with_capacity(sources.len());
     for (name, yaml) in sources {
         let p = delbert_policy::from_yaml(&yaml).map_err(|e| {
             tracing::error!("stored policy '{name}' no longer parses: {e}");
             ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "stored policy is invalid")
         })?;
-        let target = &p.spec.target;
-        if (target.groups.is_empty() && target.agents.is_empty()) || target.groups.iter().any(|g| groups.contains(g)) || target.agents.iter().any(|a| a == agent) {
-            inputs.push(PolicyInput { name, priority: p.spec.priority.unwrap_or(0), secrets: p.spec.secrets, vars: p.spec.vars, resources: p.spec.resources });
-        }
+        policies.push((name, p));
     }
-    let catalog = crate::artifacts::catalog(st, tid).await?;
+    let tenant_chain: Option<String> = sqlx::query_scalar("SELECT conflict_strategy FROM tenants WHERE id = $1").bind(tid).fetch_one(&st.pool).await?;
+    let chain = match tenant_chain.as_deref().map(compile::parse_chain) {
+        Some(Ok(c)) => c,
+        Some(Err(e)) => {
+            tracing::error!("tenant conflict strategy no longer parses: {e}");
+            st.strategies.to_vec()
+        }
+        None => st.strategies.to_vec(),
+    };
+    Ok(TenantContext {
+        policies,
+        catalog: crate::artifacts::catalog(st, tid).await?,
+        issuers: crate::acme_issuers::load(&st.pool, tid).await?,
+        chain,
+        records: crate::resolutions::active(&st.pool, tid).await?,
+    })
+}
+
+/// Compile the policies of `ctx` that target an agent (with `candidate` in place of the policy of
+/// the same name, for a preview), without the agent's variable layers.
+pub(crate) fn compile_agent(ctx: &TenantContext, agent: &str, groups: &[String], candidate: Option<&delbert_policy::Policy>) -> ApiResult<compile::Compiled> {
+    use compile::specificity;
+    let replaced = candidate.map(|c| c.metadata.name.as_str());
+    let policies = ctx.policies.iter().filter(|(n, _)| Some(n.as_str()) != replaced).map(|(n, p)| (n.as_str(), p)).chain(candidate.map(|c| (c.metadata.name.as_str(), c)));
+    let mut inputs = Vec::new();
+    for (name, p) in policies {
+        let target = &p.spec.target;
+        let level = if target.agents.iter().any(|a| a == agent) {
+            specificity::AGENT
+        } else if target.groups.iter().any(|g| groups.contains(g)) {
+            specificity::GROUP
+        } else if target.groups.is_empty() && target.agents.is_empty() {
+            specificity::TENANT
+        } else {
+            continue;
+        };
+        inputs.push(PolicyInput::new(name, p.spec.clone(), level));
+    }
+    let decisions = crate::resolutions::narrow(&ctx.records, agent, groups);
+    let rules = compile::Rules { chain: &ctx.chain, decisions: &decisions };
     // A certificate whose issuer is missing, or that asks for names outside it, is left out.
-    let issuers = crate::acme_issuers::load(&st.pool, tid).await?;
-    let mut compiled = compile::compile_with(&inputs, &st.strategies, &catalog, &|r| crate::acme_issuers::refusal(&issuers, r));
-    compiled.acme = crate::acme_issuers::used(&issuers, &compiled.resources);
+    let mut compiled = compile::compile_with(&inputs, &rules, &ctx.catalog, &|r| crate::acme_issuers::refusal(&ctx.issuers, r));
+    compiled.acme = crate::acme_issuers::used(&ctx.issuers, &compiled.resources);
     compiled.secrets.extend(crate::acme_issuers::secrets(&compiled.acme).collect::<Vec<_>>());
     delbert_policy::validate_resources(&compiled.resources).map_err(|e| {
         tracing::error!("compiled policy for {agent} is invalid: {e:?}");
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "compiled policy is invalid")
     })?;
+    Ok(compiled)
+}
 
+/// Compile the active policies that target an agent, with the artifact catalog (global and
+/// tenant), the conflict rules and the agent's resolved variables applied. Shared by `issue` and
+/// the render preview.
+pub(crate) async fn compile_for(st: &AppState, tid: Uuid, agent: &str, groups: &[String]) -> ApiResult<compile::Compiled> {
+    let ctx = load_context(st, tid).await?;
+    let mut compiled = compile_agent(&ctx, agent, groups, None)?;
     let (resolved, conflicts) = crate::variables::resolve(st, tid, groups, agent).await?;
     crate::variables::overlay(&mut compiled, &resolved);
     compiled.conflicts.extend(conflicts);

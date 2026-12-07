@@ -1544,7 +1544,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Runs the checks of a save without storing anything or writing audit events. Requires `policies:write`. */
+        /** @description Runs the checks of a save without storing anything or writing audit events, and previews the conflicts the version would add or remove on each agent. Requires `policies:write`. */
         post: operations["validate_policy_dry_run"];
         delete?: never;
         options?: never;
@@ -1679,6 +1679,59 @@ export interface paths {
         put?: never;
         /** @description Requires `policies:write`. */
         post: operations["submit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenant}/resolutions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Requires `policies:read`. */
+        get: operations["list_resolutions"];
+        put?: never;
+        /** @description Requires `policies:write`. Pending when the tenant requires approval, active otherwise. */
+        post: operations["create_resolution"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenant}/resolutions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Requires `policies:write`. A change waits for approval again when the tenant requires it. */
+        put: operations["update_resolution"];
+        post?: never;
+        /** @description Requires `policies:write`. */
+        delete: operations["delete_resolution"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenant}/resolutions/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Requires `policies:approve`; not the author. */
+        post: operations["approve_resolution"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2083,7 +2136,7 @@ export interface components {
         Assignment: {
             role: string;
             /**
-             * @description Where it comes from: `manual`, or `sso:<provider>` (rewritten by each login through that
+             * @description Where it comes from: absent (manual) or `sso:<provider>` (rewritten by each login through that
              *     provider, from its group mappings). Read-only: an SSO assignment sent back in a write is
              *     skipped, and a write never removes one.
              */
@@ -2439,6 +2492,14 @@ export interface components {
             /** @description Changes to global artifacts and variables need approval by a second person (`globals:approve`). */
             approval_required: boolean;
         };
+        /** @description How one agent's conflicts would change. */
+        Impact: {
+            /** @description Conflicts it would have and does not have now. */
+            added: components["schemas"]["Conflict"][];
+            agent: string;
+            /** @description Conflicts it has now and would not have. */
+            removed: components["schemas"]["Conflict"][];
+        };
         /** @description A certificate with its key, from elsewhere. Exactly one of `pem` and `pkcs12`. */
         ImportBody: {
             description?: string | null;
@@ -2561,6 +2622,18 @@ export interface components {
             /** @description Site name (letters, digits, - _). */
             name: string;
         };
+        NewResolution: {
+            /**
+             * Format: int64
+             * @description Unix seconds, in the future.
+             */
+            expires_at?: number | null;
+            reason: string;
+            scope: string;
+            target?: string;
+            what: string;
+            winner: string;
+        };
         NewTenant: {
             name: string;
         };
@@ -2618,6 +2691,13 @@ export interface components {
         PolicyCheck: {
             /** @description A save creates a draft that needs approval (otherwise it goes live at once). */
             approval_required: boolean;
+            /**
+             * @description Conflict impact once this version is live: the agents whose conflicts would change (at
+             *     most `IMPACT_AGENTS` agents are compiled).
+             */
+            impact?: components["schemas"]["Impact"][];
+            /** @description More agents than `IMPACT_AGENTS`: the preview covers only the first ones by name. */
+            impact_truncated?: boolean;
             name: string;
             /**
              * Format: int64
@@ -2756,6 +2836,30 @@ export interface components {
             /** @description `global`, `tenant`, `group:<name>` or `agent:<name>`. */
             source: string;
             value: unknown;
+        };
+        ResolutionOut: {
+            approved_by?: string | null;
+            /** Format: int64 */
+            created_at: number;
+            created_by: string;
+            /**
+             * Format: int64
+             * @description Unix seconds; absent: no expiry.
+             */
+            expires_at?: number | null;
+            /** Format: int64 */
+            id: number;
+            reason: string;
+            /** @description `agent`, `group` or `tenant`. */
+            scope: string;
+            /** @description `pending` (waits for approval), `active` or `expired`. */
+            state: string;
+            /** @description The agent or the group; empty for `tenant`. */
+            target: string;
+            /** @description The conflict, as `conflicts[].what` reports it. */
+            what: string;
+            /** @description The policy that keeps the key. */
+            winner: string;
         };
         Resolved: {
             conflicts: components["schemas"]["Conflict"][];
@@ -3046,6 +3150,13 @@ export interface components {
              *     writes to the tenant's artifacts and variables (change requests).
              */
             approval_required: boolean;
+            /**
+             * @description The tenant's default conflict chain (`specificity`, `priority`, `error`), before policy and
+             *     resource settings. Absent on `PUT`: unchanged; empty: back to the Core's default.
+             */
+            conflict_strategy?: string[] | null;
+            /** @description The Core's default chain (`DELBERT_CONFLICT_STRATEGY`); read-only, ignored on `PUT`. */
+            default_conflict_strategy?: string[];
         };
         TestResult: {
             detail: string;
@@ -7302,6 +7413,175 @@ export interface operations {
             };
         };
     };
+    list_resolutions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolutionOut"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_resolution: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewResolution"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolutionOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_resolution: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewResolution"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolutionOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_resolution: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    approve_resolution: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolutionOut"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Already active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_secrets: {
         parameters: {
             query?: never;
@@ -7786,6 +8066,13 @@ export interface operations {
             };
             /** @description Versions are waiting for approval */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown conflict strategy */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

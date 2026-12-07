@@ -119,7 +119,44 @@ pub struct Spec {
     /// Used by the `priority` conflict strategy; higher wins. Default 0.
     #[serde(default)]
     pub priority: Option<i64>,
+    /// How the Core resolves this policy's conflicts with other policies, instead of the tenant's
+    /// default chain (docs/POLICY.md "Conflicts").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<ConflictSettings>,
     pub resources: Vec<Resource>,
+}
+
+/// A strategy of the conflict chain (docs/POLICY.md "Conflicts"). `error` is always the implicit
+/// last resort.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ConflictStrategy {
+    /// Neither side is applied.
+    Error,
+    /// The higher priority wins (the resource's own, else the policy's); ties fall through.
+    Priority,
+    /// The more specific target wins: a policy naming the agent, over one reaching it through a
+    /// group, over one for the whole tenant; ties fall through.
+    Specificity,
+}
+
+/// Conflict settings of a policy.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConflictSettings {
+    /// The chain, tried in order (for example `[specificity, priority, error]`).
+    pub strategy: Vec<ConflictStrategy>,
+}
+
+/// Conflict settings of one resource: they come before the policy's.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceConflict {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy: Option<Vec<ConflictStrategy>>,
+    /// Priority of this resource for the `priority` strategy, instead of the policy's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i64>,
 }
 
 /// Who receives the policy.
@@ -166,6 +203,10 @@ pub struct Resource {
     /// expression that cannot be evaluated (undefined name) fails the resource: never applied by guess.
     #[serde(default)]
     pub when: Option<String>,
+    /// How the Core resolves a conflict of this resource with another policy (it never reaches the
+    /// agent: the Core removes it from the compiled policy).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<ResourceConflict>,
 
     // Verbs: exactly one must be set (checked by `validate`).
     #[serde(default)]

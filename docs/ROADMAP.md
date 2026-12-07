@@ -33,7 +33,7 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Independent security review of the areas listed as not reviewed in [SECURITY-REVIEW.md](SECURITY-REVIEW.md) | to-do | 2026-11-02 |
 | Audit: anchors emitted to the log and to a file (`DELBERT_AUDIT_ANCHOR_FILE`), offline check with `delbert-sign verify-anchors` | complete | 2026-11-02 |
 | Audit: export of the trail itself to an external sink (scheduled), console view of the anchors | to-do | 2026-11-02 |
-| Conflicts: `priority` and `error` strategies implemented; `specificity`, per-policy/resource overrides, resolution records, impact preview to-do | partial | 2026-10-24 |
+| Conflicts: `specificity`, `priority`, `error`; tenant chain, policy and resource settings; resolution records (four-eyes, expiry, audit); impact preview in the dry run and the editor. Open: `merge`, dynamic groups | complete | 2026-12-07 |
 | Core: evaluate `target.when` (restricted expression language) | to-do | 2026-10-23 |
 | Agent: daemon with NATS pull, notifications, reports, cached policy | complete | 2026-10-23 |
 | Proxy / relay: local callout, request relay with cache, report store-and-forward, enrollment relay, artifact cache ([PROXY.md](PROXY.md)) | complete | 2026-10-23 |

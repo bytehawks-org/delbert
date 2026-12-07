@@ -33,7 +33,7 @@ impl Modify for BearerAuth {
         api::create_tenant, api::list_tenants, api::archive_tenant,
         api::create_agent, api::list_agents, api::update_agent, api::delete_agent, api::effective,
         api::create_policy, api::validate_policy_dry_run, api::list_policies, api::get_policy, api::delete_policy,
-        crate::approval::get_settings, crate::approval::put_settings, crate::approval::list_versions, crate::approval::get_version,
+        crate::approval::get_settings, crate::approval::put_settings, crate::resolutions::list, crate::resolutions::create, crate::resolutions::update, crate::resolutions::approve, crate::resolutions::delete, crate::approval::list_versions, crate::approval::get_version,
         crate::approval::submit, crate::approval::approve, crate::approval::reject, crate::approval::activate, crate::approval::rollback,
         crate::sso::public_providers, crate::sso::start, crate::sso::callback, crate::sso::exchange,
         crate::sso::list_providers, crate::sso::get_provider, crate::sso::create_provider, crate::sso::update_provider, crate::sso::delete_provider, crate::sso::test_provider,

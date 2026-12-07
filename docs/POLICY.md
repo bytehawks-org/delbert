@@ -107,20 +107,39 @@ Several policies can reach the same endpoint. Each verb defines a **resource key
 
 Same key and identical normalized parameters → merged. Same key, different parameters → **conflict**. Disjoint parts of one object (different lines of one file) do not conflict. Resolution happens only in the Core (the agent receives a single, already resolved, signed policy).
 
-Planned fields (not yet in the model):
+Resolution settings (implemented 2026-12-07):
 
 ```yaml
 spec:
   priority: 100                 # used by the `priority` strategy
   conflict:
-    strategy: [specificity, priority, error]   # chain, falls back to `error`
-resources:
-  - id: motd
-    copy: { ... }
-    conflict: { strategy: priority, priority: 500 }   # per-resource override
+    strategy: [specificity, priority, error]   # this policy's chain
+  resources:
+    - id: motd
+      conflict: { strategy: [priority], priority: 500 }   # this resource's chain and priority
+      copy: { ... }
 ```
 
-Strategies: `error` (default; the conflicting key is not applied, the rest is, endpoint reported `conflicted`), `specificity` (agent > dynamic group > static group > tenant), `priority`, `merge` (only for verbs that declare it). Precedence of settings: **resolution record** (admin decision for one key and endpoint/group, with winner, reason, expiry, approver; audited) > resource > policy > tenant/global default. The Core shows an impact preview of conflicts before publishing a policy.
+Strategies, tried in the order of the chain until one side is left:
+
+| Strategy | Keeps |
+|----------|-------|
+| `specificity` | the more specific target for the agent being compiled: a policy naming it in `target.agents`, over one reaching it through `target.groups`, over one for the whole tenant (dynamic groups, `target.when`, are not supported yet) |
+| `priority` | the higher priority: the resource's `conflict.priority`, else the policy's `spec.priority` (default 0) |
+| `error` | nothing: the conflicting key is not applied, the rest is (default, and always the implicit last resort) |
+
+`merge` is not offered: no verb declares a merge.
+
+Which chain applies to a conflict, from the strongest setting to the weakest:
+
+1. **Resolution record**: an administrator's decision for one conflict (`what` as the compiler reports it, e.g. `path '/etc/motd'` or `variable 'port'`) on one agent, a group or the whole tenant, naming the winning policy, with a reason and an optional expiry. The most specific record holds (agent, group, tenant), then the newest. A record that names neither side is ignored. With `approval_required` on the tenant a new or changed record waits for a second person (`policies:approve`). CRUD at `/v1/tenants/{t}/resolutions` ([API.md](API.md)), audited `resolution.*`.
+2. **Resource** `conflict.strategy`.
+3. **Policy** `spec.conflict.strategy`.
+4. **Tenant** default chain (`/v1/tenants/{t}/settings`, `conflict_strategy`), else the Core's (`DELBERT_CONFLICT_STRATEGY`).
+
+When both sides set a chain at the same, highest level and the chains differ, neither is applied (fail closed: `error: the two sides set different conflict strategies`). Each conflict is resolved pairwise and reported in `conflicts` with what decided (`record #7: kept web/motd`, `specificity: kept host/motd`, ...). Conflict settings never reach the agent: the Core removes them from the compiled policy.
+
+**Impact preview:** `POST /v1/tenants/{t}/policies/validate` (and the console's editor) compiles every agent of the tenant (at most 1000) with and without the candidate version and lists the conflicts it would add or remove on each.
 
 Within a single policy the same rules are already enforced at validation time: two resources on the same key are rejected (`file`/`copy`, `copy`/`copy`, `copy`/`line_in_file` on one path; same `package` or `service` name; `line_in_file` with the same `regexp`/line). `file` plus `line_in_file` on one path is fine, and handlers are exempt from the check.
 

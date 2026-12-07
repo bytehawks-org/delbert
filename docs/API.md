@@ -4,7 +4,7 @@ JSON over HTTP, served by `delbert-core` (Axum). Interactive documentation: `/sw
 
 ## Policy dry run
 
-`POST /v1/tenants/{tenant}/policies/validate` with `{"yaml": "..."}` runs the checks of a save (syntax, schema, tenant match, name, content-source ownership) and answers `{name, next_version, approval_required}` without storing anything or writing an audit event. Needs `policies:write`.
+`POST /v1/tenants/{tenant}/policies/validate` with `{"yaml": "..."}` runs the checks of a save (syntax, schema, tenant match, name, content-source ownership) and answers `{name, next_version, approval_required, warnings, impact, impact_truncated}` without storing anything or writing an audit event. `impact` lists the agents whose conflicts would change once the version is live (`added`, `removed`; at most 1000 agents are compiled). Needs `policies:write`.
 
 ## Configuration (file and environment)
 
@@ -56,7 +56,7 @@ JSON over HTTP, served by `delbert-core` (Axum). Interactive documentation: `/sw
 | `DELBERT_CERT_ALERT_DAYS` | Certificate expiry alert thresholds in days, comma-separated (default `30,14,7`); the widest is also the `expiring` window of the inventory ([CERTIFICATES.md](CERTIFICATES.md)) |
 | `DELBERT_AUDIT_RETENTION_DAYS` | Remove events older than this (at least 30; default 0 = keep), up to an exported anchor |
 | `DELBERT_AUDIT_ANCHOR_KEYS` | `kid=publickey,...`: former signing keys kept only to verify the anchors they signed (see "Audit anchors") |
-| `DELBERT_CONFLICT_STRATEGY` | Comma-separated chain, `priority`, `error` (default `error`); `error` is always the implicit last resort |
+| `DELBERT_CONFLICT_STRATEGY` | Comma-separated chain of `specificity`, `priority`, `error` (default `error`); `error` is always the implicit last resort. A tenant can set its own (settings `conflict_strategy`); policies and resources can override it ([POLICY.md](POLICY.md) "Conflicts") |
 | `DELBERT_API_DOCS` | `false` disables Swagger UI and `/openapi.json` |
 
 ## Authentication and RBAC
@@ -140,6 +140,8 @@ Policies, artifacts and tenant settings can come from a repository instead of th
 | `GET /v1/tenants/{t}/agents/{a}/variables`, `GET .../render` | `agents:preview` | Variables as the agent receives them, with their origin; templates rendered with secrets masked. See [POLICY.md](POLICY.md) "Variables" |
 | `GET /v1/agent/{t}/{a}/artifacts/{name}?sha256=` | agent proof | Download by hash, authenticated with `Authorization: Delbert-Agent <base64 proof>` |
 | `POST/GET /v1/tenants/{t}/policies` | `policies:write` / `policies:read` | Upload a policy YAML (`{"yaml": "..."}`, new immutable version) / list |
+| `GET/POST /v1/tenants/{t}/resolutions`, `PUT/DELETE .../resolutions/{id}`, `POST .../resolutions/{id}/approve` | `policies:read` / `policies:write`; approve: `policies:approve`, not the author | Resolution records ([POLICY.md](POLICY.md) "Conflicts"): `{what, scope: agent\|group\|tenant, target, winner, reason, expires_at?}`, `state` `pending`, `active` or `expired`. Pending while the tenant requires approval (a change goes back to pending); pending records block switching approval off |
+| `GET/PUT /v1/tenants/{t}/settings` `conflict_strategy` | `tenants:read` / `tenants:settings` | The tenant's default chain; absent on `PUT`: unchanged, `[]`: back to the Core's (`default_conflict_strategy`, read-only) |
 | `GET/DELETE /v1/tenants/{t}/policies/{name}` | `policies:read` / `policies:write` | Latest version / deactivate (soft delete, history kept; activating any version brings it back) |
 | `GET/PUT /v1/tenants/{t}/settings` | `tenants:read` / `tenants:settings` | Tenant settings: `approval_required`. Switching it off needs a global grant and no version waiting for approval |
 | `GET .../policies/{name}/versions`, `GET .../versions/{v}` | `policies:read` | Versions with state (`draft`, `submitted`, `approved`, `rejected`), the live one, YAML and event history |
@@ -225,7 +227,7 @@ Migrations run as the schema owner. The Core runs as a login role that is a memb
 - Policies are validated on upload (schema, resource rules, `metadata.tenant` must match the URL). `target.when` is rejected for now so that a conditional policy never applies everywhere by mistake.
 - A policy targets an agent when `target.groups` is empty or intersects the agent's groups.
 - `effective` ids are namespaced `<policy>/<resource id>`. The version of the signed policy increases only when the compiled content changes, so repeated pulls are idempotent and agents can apply their anti-rollback rule.
-- Conflicts follow [ABSTRACT.md](ABSTRACT.md) §3: identical declarations merge; different ones are resolved by the strategy chain; unresolved ones are left out (together with their dependents) and reported in `conflicts`. Only `priority` and `error` are implemented.
+- Conflicts follow [ABSTRACT.md](ABSTRACT.md) §3: identical declarations merge; different ones are resolved by the strategy chain; unresolved ones are left out (together with their dependents) and reported in `conflicts`. Strategies `specificity`, `priority`, `error`; policy and resource settings; resolution records ([POLICY.md](POLICY.md) "Conflicts").
 - Every write, login (including failures) and every new issued version is appended to the hash-chained audit trail inside the same transaction.
 
 ## Paging

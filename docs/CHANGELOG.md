@@ -2,6 +2,13 @@
 
 ## 2026-12-07
 
+### Phase 2.1: conflict resolution
+- **Strategy `specificity`:** a policy naming the agent beats one reaching it through a group, which beats one for the whole tenant.
+- **Settings by level:** resolution record > resource `conflict: {strategy, priority}` > policy `spec.conflict.strategy` > the tenant's chain (`conflict_strategy` in `/v1/tenants/{t}/settings`, migration `0038`) > `DELBERT_CONFLICT_STRATEGY`. Two sides that set different chains at the same level fail closed. Conflict settings never reach the agent.
+- **Resolution records:** `/v1/tenants/{t}/resolutions` (CRUD + approve): an administrator's decision for one conflict on an agent, a group or the tenant, with winner, reason and expiry; four-eyes when the tenant requires approval; audited `resolution.*`; the decision is named in `conflicts` (`record #7: kept ...`).
+- **Impact preview:** the policy dry run (`.../policies/validate`) answers `impact`: per agent, the conflicts a version would add or remove; the editor shows it before saving.
+- **Console:** a "Conflicts" card on the tenant page (default chain, resolution records with approve, edit, delete).
+
 ### Phase 2.4: console CRUD
 - **Artifacts can be deleted:** `DELETE /v1/tenants/{t}/artifacts/{name}` and `DELETE /v1/globals/artifacts/{name}` retire an artifact with a tombstone (migration `0037`; versions stay immutable for audit; audited `artifact.delete` / `artifact.global.delete`). Refused (`409`, naming the users) while an active policy or a delivery needs it and no other copy takes its place. With approval on, the delete is a change request (`op: delete`) applied on approval with the checks run again.
 - **Fixed:** a deactivated (`DELETE`) policy still showed its last version as live, and that version could not be activated again ("already active"). Versions of an inactive policy are not live now; activating any of them brings the policy back.

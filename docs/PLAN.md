@@ -58,7 +58,7 @@ The owner decided to close every open item of size S or M of the 2026-12-07 asse
 
 | # | Requirement | Missing | Size |
 |---|-------------|---------|------|
-| 2.1 | Conflicts: configurable strategy chain, per-resource/policy overrides, auditable resolution records | `specificity`, overrides, resolution records, impact preview (`priority` and `error` exist) | L |
+| 2.1 | Conflicts: configurable strategy chain, per-resource/policy overrides, auditable resolution records | **Done 2026-12-07:** `specificity`, tenant chain, policy and resource settings, resolution records (CRUD, four-eyes, expiry, audit), impact preview in the dry run and the editor. Not done: `merge` (no verb declares it), dynamic groups for `specificity` | L |
 | 2.2 | Active Directory/LDAP login; SAML | both (OIDC is done; Entra ID never checked against a real tenant) | L |
 | 2.3 | NIS2 audit: SIEM export | connector (syslog/HTTP), signed anchors for the chain, retention (NDJSON export exists) | M |
 | 2.4 | Every element has an administrative control with CRUD | **Done 2026-12-07:** console for deliveries, facts, an agent's events, inconsistent agents (force release), the provenance of SSO assignments, a keys and PKI page, snippets for the implemented verbs; artifact delete (retirement) and policy deactivation in API and console. Still open: forms per verb (snippets cover them), `deliveries:*` permission | L |

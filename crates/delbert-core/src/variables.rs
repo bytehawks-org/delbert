@@ -627,7 +627,7 @@ mod tests {
         )
         .unwrap();
         let mut compiled = crate::compile::compile(
-            &[crate::compile::PolicyInput { name: "p".into(), priority: 0, secrets: vec![], vars: policy.spec.vars, resources: policy.spec.resources }],
+            &[crate::compile::PolicyInput::new("p", policy.spec, crate::compile::specificity::TENANT)],
             &[crate::compile::Strategy::Error],
             &BTreeMap::from([("a.j2".to_string(), delbert_wire::ArtifactRef { sha256: "ab".repeat(32), size: 1 })]),
         );

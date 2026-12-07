@@ -117,6 +117,10 @@ write ─▶ submitted ─┬─ approve (another person) ─▶ applied  (the c
 - Content sources (`content.rs`) are not gated here: what they deliver is reviewed in the source (a merge request).
 - API: `GET /v1/tenants/{tenant}/changes[?state=]`, `GET .../changes/{id}`, `GET .../changes/{id}/content`, `POST .../changes/{id}/approve|reject|withdraw {comment?}`; the same under `/v1/globals/changes`. Lists are paged (newest first, `limit`/`after`).
 
+## Resolution records
+
+A resolution record decides one policy conflict ([POLICY.md](POLICY.md) "Conflicts"). Writing one needs `policies:write`; when the tenant has `approval_required`, it is in force only after someone else with `policies:approve` approves it, and any change sends it back for approval. Creation, change, approval and deletion are audited (`resolution.*`).
+
 ## Service accounts
 
 Implemented (migration `0030`). A user created with `POST /v1/users {username, service: true, assignments}` is a **service account**: no password (giving one, now or later, is refused), no interactive login (local, SSO or LDAP), no MFA. Its rights come from its role assignments, as for a person; it acts only through API tokens that an administrator issues:

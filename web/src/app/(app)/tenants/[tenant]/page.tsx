@@ -8,6 +8,7 @@ import { SecretsPanel } from "@/components/secrets-panel";
 import { AcmeIssuersPanel } from "@/components/acme-issuers-panel";
 import { DeliveriesPanel } from "@/components/deliveries-panel";
 import { DeleteButton } from "@/components/delete-button";
+import { ConflictsPanel } from "@/components/conflicts-panel";
 import { VariablesPanel } from "@/components/variables-panel";
 import { AgentAdmin } from "@/components/agent-admin";
 import { TenantAccess } from "@/components/tenant-access";
@@ -33,7 +34,7 @@ export default async function Tenant({ params }: Props) {
   const tAgents = await getTranslations("agentAdmin");
   const api = core(token);
   const p = { params: { path: { tenant } } };
-  const [agents, policies, artifacts, secrets, keys, assignments, settings, roles, variables, changes, issuers, deliveries] = await Promise.all([
+  const [agents, policies, artifacts, secrets, keys, assignments, settings, roles, variables, changes, issuers, deliveries, resolutions] = await Promise.all([
     unwrapAll((after) => api.GET("/v1/tenants/{tenant}/agents", { params: { path: { tenant }, query: { limit: PAGE, after } } })),
     unwrapAll((after) => api.GET("/v1/tenants/{tenant}/policies", { params: { path: { tenant }, query: { limit: PAGE, after } } })),
     api.GET("/v1/tenants/{tenant}/artifacts", p),
@@ -46,7 +47,9 @@ export default async function Tenant({ params }: Props) {
     api.GET("/v1/tenants/{tenant}/changes", { params: { path: { tenant }, query: { limit: 50 } } }),
     api.GET("/v1/tenants/{tenant}/acme-issuers", p),
     api.GET("/v1/tenants/{tenant}/deliveries", p),
+    api.GET("/v1/tenants/{tenant}/resolutions", p),
   ]);
+  const res = unwrap(resolutions);
   const dlv = unwrap(deliveries);
   const [a, pol, art, sec, ek] = [agents, policies, unwrap(artifacts), unwrap(secrets), unwrap(keys)];
   const [asg, cfg, rl, vars, chg] = [unwrap(assignments), unwrap(settings), unwrap(roles), unwrap(variables), unwrap(changes)];
@@ -96,6 +99,22 @@ export default async function Tenant({ params }: Props) {
           denied
         )}
       </Card>
+      {res && cfg && (
+        <Card id="conflicts" title={t("conflicts")}>
+          <ConflictsPanel
+            tenant={tenant}
+            approvalRequired={cfg.approval_required}
+            chain={cfg.conflict_strategy ?? null}
+            coreChain={cfg.default_conflict_strategy ?? []}
+            records={res.map((r) => ({ ...r, expiresLabel: r.expires_at ? stamp(r.expires_at) : null }))}
+            policies={(pol ?? []).filter((x) => x.active).map((x) => x.name)}
+            canSettings={can(me, "tenants:settings", tenant)}
+            canWrite={can(me, "policies:write", tenant)}
+            canApprove={can(me, "policies:approve", tenant)}
+            me={me.username}
+          />
+        </Card>
+      )}
       {asg && (
         <Card id="access" title={tAccess("title")}>
           <TenantAccess
