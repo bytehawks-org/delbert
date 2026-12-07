@@ -43,6 +43,10 @@ pub struct DaemonConfig {
     pub renew_before_secs: Option<i64>,
     /// Custom facts (`*.yaml|yml|json`), kept on the host and never reported.
     pub facts_dir: PathBuf,
+    /// Executables `cron` resources may schedule (local allow-list; empty = cron refused).
+    pub cron_allow: Vec<String>,
+    /// Executables `command` resources may run (`path` or `path@sha256`; empty = commands refused).
+    pub command_allow: Vec<String>,
     /// The shared facts are sent to the Core when they change and at least this often.
     pub facts_interval: Duration,
 }
@@ -209,6 +213,8 @@ impl Agent<'_> {
     fn context(&self, policy: &EffectivePolicy, secrets: BTreeMap<String, String>, artifacts_dir: PathBuf) -> Ctx {
         let mut ctx = Ctx::new(self.cfg.root.clone(), artifacts_dir);
         ctx.facts_dir = self.cfg.facts_dir.clone();
+        ctx.cron_allow = self.cfg.cron_allow.clone();
+        ctx.command_allow = self.cfg.command_allow.clone();
         // Keyed with something only this agent has, so a container label cannot be used to test guesses.
         ctx.hash_key = Sha256::digest(format!("delbert-container-hash-v1\n{}", self.key_pem)).to_vec();
         ctx.vars = policy.vars.clone();
@@ -223,10 +229,9 @@ impl Agent<'_> {
     /// the content-addressed cache.
     async fn prepare_lkg(&self) -> Option<(EffectivePolicy, Ctx)> {
         let token = fs::read_to_string(self.cfg.state_dir.join("policy.lkg.jws")).ok()?;
-        let issued_at = {
-            let payload = token.trim().split('.').nth(1)?;
-            let bytes = B64.decode(payload).ok()?;
-            serde_json::from_slice::<Value>(&bytes).ok()?["issued_at"].as_i64()?
+        let Some(issued_at) = delbert_wire::jws::token_issued_at(&token) else {
+            tracing::error!("the last known good policy cannot be read: no rollback is possible");
+            return None;
         };
         let keys = fs::read_to_string(self.cfg.identity.trusted_keys()).ok()?;
         let verifier = Verifier::from_trusted_keys(&keys).ok()?;
@@ -530,12 +535,21 @@ impl Agent<'_> {
     }
 }
 
-/// SIGTERM (container or service stop) or Ctrl-C.
+/// SIGTERM (container or service stop) or Ctrl-C; on Windows also a stop request from the
+/// Service Control Manager (see `winsvc`).
 async fn shutdown_signal() {
-    use tokio::signal::unix::{SignalKind, signal};
-    let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+    }
+    #[cfg(windows)]
     tokio::select! {
-        _ = term.recv() => {}
+        _ = crate::winsvc::stop_requested() => {}
         _ = tokio::signal::ctrl_c() => {}
     }
 }

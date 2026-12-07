@@ -6,7 +6,7 @@ Two behaviours that decide what happens to a host when a policy version changes.
 
 A new policy version may stop declaring a file: it was deleted, or renamed (the old path is simply no longer declared). The agent compares what the last clean cycle managed with what the new version declares and removes the difference.
 
-- **What is remembered:** `state.json` → `managed`: path, kind (`file`, `link`, `directory`) and the `keep_if_absent_in_policy` flag **of the declaring resource**. Only `file` (file, link, directory), `copy` and `template` take part. `line_in_file` lines are never removed.
+- **What is remembered:** `state.json` → `managed`: path, kind (`file`, `link`, `directory`) and the `keep_if_absent_in_policy` flag **of the declaring resource**. `file` (file, link, directory), `copy`, `template`, `get_url`, `cron` (the job's file in `/etc/cron.d`) and `sysctl` (its boot file; the running value stays) take part. Lines, blocks and mounts are never removed: declare `state: absent`.
 - **`keep_if_absent_in_policy: true`** on a resource keeps its path when the resource disappears. The directive is read from the old declaration, which is why it is stored with the path. Default: remove.
 - **Only what Delbert applied.** A resource that never applied on a host (its `when` was false) is not recorded; a file somebody else put there is never touched. A path still declared by any resource (another id, or a `when` false on this host) is not an orphan.
 - **Only after a clean cycle.** A cycle with a failed resource removes nothing and keeps the old record; the next clean cycle removes. With the remediation below, removal happens after verification, so a rollback never has to bring back removed files.
@@ -58,7 +58,8 @@ On a `service` resource (typically the restart **handler**: `restarted`/`reloade
 - Only `service` resources; the verification is "active, stable, optionally a local port": no HTTP probe and no command probe (a `command` resource stays disabled by default).
 - Rolling back re-applies the LKG, it does not undo what the update did outside the policy (data, package installations): declare `rollback` only where that is acceptable.
 - The LKG ignores its own expiry for this purpose (it already ran on this host): a deliberate trade-off.
-- **Verified with a scripted `systemctl` (unit tests) and the Core API against PostgreSQL/NATS; not on a real systemd host.** The sequence of commands (`show --property=ActiveState`, `stop --no-block`, `kill --signal=SIGKILL`, `start --no-block`) needs a run on one.
+- **Verified on a real systemd 257** (2026-11-15, [TESTING.md](TESTING.md) "The agent on a real systemd"): a failed update rolled back to the last known good policy, the service came back, the Core showed the agent as inconsistent. That run found and fixed a bug that made every rollback impossible (the stored policy could not be read). Not run: `kill --signal=SIGKILL` on a service that will not stop, `on_failure: stop`, a forced release.
+- A service that systemd reports as started and that dies a moment later (`Type=simple`) is only caught by `remediation.verify`: without it a `service: started` resource is "changed" at every cycle, never failed.
 - Kubernetes: the Operator has no LKG; a rollout that misses its deadline should re-apply the previous bundle (see [OPERATOR.md](OPERATOR.md)), not done.
 
 Status of each part: [ROADMAP.md](ROADMAP.md).

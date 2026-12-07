@@ -29,19 +29,34 @@ pub struct Ctx {
     pub secrets_dir: String,
     /// Directory of custom facts (`facts.d`); empty path = none.
     pub facts_dir: PathBuf,
+    /// Executables (absolute paths) a `cron` resource may schedule. A local setting of this agent,
+    /// never taken from a policy; empty (the default) refuses every cron resource. See `cron.rs`.
+    pub cron_allow: Vec<String>,
+    /// Executables a `command` resource may run: `path` or `path@sha256`. Local setting, empty
+    /// (the default) refuses every command. See `command.rs`.
+    pub command_allow: Vec<String>,
     /// How verbs run system tools. Commands are refused when `root` is not `/`.
     pub runner: Arc<dyn Runner>,
+    /// What a verb wants recorded about the change it just made, beyond the drift it found (the
+    /// `command` verb: exit code and masked output). Taken by the engine after each apply.
+    pub notes: std::sync::Mutex<Vec<String>>,
 }
 
 impl Ctx {
     pub fn new(root: PathBuf, artifacts: PathBuf) -> Self {
         let runner: Arc<dyn Runner> = if root == Path::new("/") { Arc::new(SystemRunner) } else { Arc::new(SandboxRunner) };
-        Ctx { root, artifacts, vars: BTreeMap::new(), secrets: BTreeMap::new(), artifact_hashes: BTreeMap::new(), facts_dir: PathBuf::new(), hash_key: Vec::new(), secrets_dir: "/run/delbert/secrets".into(), runner }
+        Ctx { root, artifacts, vars: BTreeMap::new(), secrets: BTreeMap::new(), artifact_hashes: BTreeMap::new(), facts_dir: PathBuf::new(), cron_allow: Vec::new(), command_allow: Vec::new(), hash_key: Vec::new(), secrets_dir: "/run/delbert/secrets".into(), runner, notes: std::sync::Mutex::new(Vec::new()) }
     }
 
-    /// Map an absolute policy path into the root.
+    /// Map an absolute policy path into the root. A Windows drive path (`C:/app` or `C:\app`)
+    /// is used as it is when the root is the real one, and lands in `<root>/C/app` in a sandbox
+    /// root, so it can never escape it.
     pub fn path(&self, absolute: &str) -> PathBuf {
-        self.root.join(absolute.trim_start_matches('/'))
+        match delbert_policy::split_drive(absolute) {
+            Some(_) if self.root == Path::new("/") => PathBuf::from(absolute),
+            Some((drive, rest)) => self.root.join(drive.to_string()).join(rest.trim_start_matches(['/', '\\'])),
+            None => self.root.join(absolute.trim_start_matches('/')),
+        }
     }
 
     /// Facts exposed to templates and `when` as `facts.*` (see `facts.rs`; best effort).
@@ -103,6 +118,23 @@ fn subject(r: &Resource) -> String {
         &x.name
     } else if let Some(x) = &r.container {
         &x.name
+    } else if let Some(x) = &r.block_in_file {
+        &x.path
+    } else if let Some(x) = &r.user {
+        &x.name
+    } else if let Some(x) = &r.group {
+        &x.name
+    } else if let Some(x) = &r.cron {
+        &x.name
+    } else if let Some(x) = &r.sysctl {
+        &x.key
+    } else if let Some(x) = &r.get_url {
+        &x.dest
+    } else if let Some(x) = &r.mount {
+        &x.path
+    } else if let Some(x) = &r.command {
+        // The program only: arguments may carry values that are not for the audit trail.
+        x.argv.first().unwrap_or(&r.id)
     } else {
         return r.id.clone();
     };
@@ -142,6 +174,22 @@ fn verb_of(r: &Resource) -> Option<&dyn Verb> {
     } else if let Some(v) = &r.service {
         Some(v)
     } else if let Some(v) = &r.container {
+        Some(v)
+    } else if let Some(v) = &r.block_in_file {
+        Some(v)
+    } else if let Some(v) = &r.user {
+        Some(v)
+    } else if let Some(v) = &r.group {
+        Some(v)
+    } else if let Some(v) = &r.cron {
+        Some(v)
+    } else if let Some(v) = &r.sysctl {
+        Some(v)
+    } else if let Some(v) = &r.get_url {
+        Some(v)
+    } else if let Some(v) = &r.mount {
+        Some(v)
+    } else if let Some(v) = &r.command {
         Some(v)
     } else {
         None
@@ -187,10 +235,16 @@ fn run_one(r: &Resource, ctx: &Ctx, mode: Mode) -> Status {
     if mode == Mode::Check {
         return Status::Drifted(drift);
     }
+    let mut drift = drift;
+    ctx.notes.lock().unwrap().clear();
     if let Err(e) = verb.apply(ctx) {
         return Status::Failed(format!("{e:#}"));
     }
-    if verb.is_action() {
+    // What the verb reported about the change goes with it into the report and the audit event.
+    drift.append(&mut ctx.notes.lock().unwrap());
+    // A command on a handler is an action too ("run this when that changed"): its guard decided
+    // that it had to run, and is not asked again afterwards.
+    if verb.is_action() || (r.handler && r.command.is_some()) {
         return Status::Changed(drift); // nothing observable to verify
     }
     match verb.check(ctx) {
@@ -246,6 +300,12 @@ pub fn run(resources: &[Resource], ctx: &Ctx, mode: Mode) -> Report {
             Some(Ok(false)) => Some(Status::NotApplicable("'when' is false on this host".into())),
             _ => clashing.get(r.id.as_str()).map(|m| Status::Failed(m.clone())),
         }
+        // A Windows drive path means nothing on another system: refuse it instead of guessing a place
+        // for it (a sandbox root maps it to `<root>/C/...`, see `Ctx::path`).
+        .or_else(|| {
+            let foreign = !cfg!(windows) && ctx.root == Path::new("/");
+            delbert_policy::managed_paths(r).into_iter().find(|p| foreign && delbert_policy::split_drive(p).is_some()).map(|p| Status::Failed(format!("'{p}' is a Windows path; scope the resource with 'when: facts.os_family == \"windows\"'")))
+        })
         .or_else(|| {
             r.depends_on
                 .iter()
@@ -474,5 +534,51 @@ spec:
         assert!(matches!(status(&report, "a"), Status::Failed(m) if m.contains("'b'")));
         assert!(matches!(status(&report, "b"), Status::Failed(_)));
         assert!(!tmp.path().join("etc/motd").exists(), "nothing applied by guess");
+    }
+    #[test]
+    fn windows_drive_paths_stay_inside_a_sandbox_root_and_are_refused_on_a_unix_host() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = Ctx::new(tmp.path().to_path_buf(), "artifacts".into());
+        assert_eq!(ctx.path("C:/app/x.conf"), tmp.path().join("C").join("app/x.conf"));
+        assert_eq!(ctx.path(r"d:\app\x.conf"), tmp.path().join("D").join(r"app\x.conf"));
+        assert_eq!(ctx.path("/etc/x"), tmp.path().join("etc/x"));
+
+        let policy = delbert_policy::from_yaml("apiVersion: delbert/v1\nkind: Policy\nmetadata: { name: p, tenant: t1 }\nspec:\n  resources:\n    - id: w\n      file: { path: \"C:/delbert-test/marker\", state: directory }\n").unwrap();
+        // Sandbox root: applied under <root>/C.
+        let report = run(&policy.spec.resources, &ctx, Mode::Apply);
+        assert!(!report.has_failures(), "{:?}", report.resources[0].status);
+        assert!(tmp.path().join("C/delbert-test/marker").is_dir());
+        // Real root on a non-Windows host: refused, nothing is created.
+        if !cfg!(windows) {
+            let real = Ctx::new("/".into(), "artifacts".into());
+            let report = run(&policy.spec.resources, &real, Mode::Check);
+            assert!(matches!(&report.resources[0].status, Status::Failed(m) if m.contains("Windows path")), "{:?}", report.resources[0].status);
+        }
+    }
+    #[test]
+    fn a_command_must_converge_unless_it_is_a_handler() {
+        use crate::runner::FakeRunner;
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("etc")).unwrap();
+        let policy = delbert_policy::from_yaml(concat!(
+            "apiVersion: delbert/v1\nkind: Policy\nmetadata: { name: p, tenant: t1 }\nspec:\n  resources:\n",
+            "    - id: conf\n      copy: { content: \"a\\n\", dest: /etc/app.conf }\n      notify: [reload]\n",
+            "    - id: once\n      command: { argv: [/usr/local/bin/init-db], creates: /var/lib/db/ready, user: root, timeout_seconds: 10 }\n",
+            "    - id: reload\n      handler: true\n      command: { argv: [/usr/sbin/app, reload], onlyif: [/usr/sbin/app, check], user: root, timeout_seconds: 10 }\n",
+        ))
+        .unwrap();
+        let runner = Arc::new(FakeRunner::new(vec![(&["/usr/local/bin/init-db"], 0, ""), (&["/usr/sbin/app"], 0, "")]));
+        let mut ctx = Ctx::new(tmp.path().to_path_buf(), "artifacts".into());
+        ctx.runner = runner.clone();
+        ctx.command_allow = vec!["/usr/local/bin/init-db".into(), "/usr/sbin/app".into()];
+        let report = run(&policy.spec.resources, &ctx, Mode::Apply);
+        let status = |id: &str| report.resources.iter().find(|r| r.id == id).unwrap().status.clone();
+        // The fake program did not create its marker: the guard still asks for a run, so it failed.
+        assert!(matches!(status("once"), Status::Failed(m) if m.contains("not converged")), "{:?}", status("once"));
+        // The handler ran because the file changed; its guard is not asked again. What it did is
+        // in the report: the guard's reason, then the exit code (the fake program prints nothing).
+        assert_eq!(status("reload"), Status::Changed(vec!["'onlyif' holds".into(), "exit 0".into()]));
+        assert!(runner.calls().contains(&"/usr/sbin/app reload".to_string()));
+        assert_eq!(report.resources.iter().find(|r| r.id == "reload").unwrap().subject, "command /usr/sbin/app");
     }
 }

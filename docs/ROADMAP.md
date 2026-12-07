@@ -1,6 +1,6 @@
 # Delbert - Roadmap
 
-Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDERATA.md).
+Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDERATA.md). The order in which the open rows get done is in [PLAN.md](PLAN.md).
 
 | Item | Status | Date |
 |------|--------|------|
@@ -14,7 +14,8 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Core: audit hash chain writer and verification | complete | 2026-10-23 |
 | Core: OpenAPI/Swagger (utoipa) | complete | 2026-10-23 |
 | Core: tenant archive (`DELETE /v1/tenants/{t}`, migration `0018`) | complete | 2026-10-24 |
-| Core: pagination of list endpoints (audit already keyset-paged) | to-do | 2026-10-24 |
+| Core: pagination: audit and the agents list are keyset-paged (agents: `limit`, `after`, `X-Next-After`, cap 10000) | complete | 2026-11-15 |
+| Core: paging of policy versions and content snapshots (they grow with history); the console follows `X-Next-After` instead of relying on the cap; filters on lists | to-do | 2026-11-15 |
 | Core: local users, customizable RBAC, sessions | complete | 2026-10-23 |
 | Core: least-privilege DB role (no UPDATE/DELETE on audit and policy versions) | complete | 2026-10-23 |
 | Audit: NDJSON export done; SIEM connector, retention to-do | partial | 2026-10-24 |
@@ -43,7 +44,8 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Global (platform-owned) artifacts inherited by tenants (tenant first, then platform; `globals:*`; agents move when a shared file changes) | complete | 2026-10-24 |
 | Four-eyes approval for changes to shared artifacts and to variables (today authenticated, authorized and audited, but live at once) | to-do | 2026-10-24 |
 | Template variables and constants: layers shared, tenant, group, agent; locked constants; resolved by the Core into the signed policy; "render for agent" preview | complete | 2026-10-24 |
-| Variables: undefined `vars.x` is caught by the preview, not yet at policy save; inline `copy.content` is not templated | partial | 2026-10-24 |
+| Variables: a save (and the editor's dry run) warns about `vars.x` that a targeted agent would not have; a warning, not a refusal | complete | 2026-11-15 |
+| Variables: inline `copy.content` is not templated; warnings do not cover `secrets.x` and facts | to-do | 2026-11-15 |
 | "ByteHawks" theme applied to this console (tokens, fonts, logo, sidebar layout) | complete | 2026-10-24 |
 | Shared "ByteHawks" theme for all admin dashboards: extract the tokens, fonts and base components (`ui/`, shell, nav) into a package other dashboards import | to-do | 2026-10-24 |
 | Agent events: per-agent rate limit is a fixed 1000/hour; configurable limits, event for command output (when `command` exists), UI view of an agent's events | to-do | 2026-10-24 |
@@ -59,20 +61,23 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Secrets: external KMS/Vault (superseded by the external key and secret providers rows below) | to-do | 2026-10-23 |
 | Artifacts: Core store, SHA-256 pinning, verified download by agents | complete | 2026-10-23 |
 | Artifacts: retention and garbage collection (S3 store itself is done, see below) | to-do | 2026-10-23 |
-| Service verb: test on a systemd host (container run covers everything else) | to-do | 2026-10-23 |
+| Service verb: test on a systemd host (systemd 257, [TESTING.md](TESTING.md)) | complete | 2026-11-15 |
 | Containers: end-to-end run in Podman (Core + 2 agents) | complete | 2026-10-23 |
 | Conflict handling: design (strategies, resource keys, resolution records) | complete | 2026-10-23 |
 | PKI backend: rcgen in use; CA behind the `CertificateAuthority` trait with a conformance suite and `DELBERT_CA_BACKEND` | complete | 2026-10-24 |
 | PKI: an OpenSSL backend (only if a deployment needs it; implement the trait, pass `ca::conformance::check`) | to-do | 2026-10-24 |
 | Policy format: declarative YAML | complete | 2026-10-23 |
 | YAML resource schema: verb vocabulary and structure draft ([POLICY.md](POLICY.md)) | partial | 2026-10-23 |
-| YAML resource schema: JSON Schema generation and typed validation (6 verbs: `file`, `copy`, `template`, `line_in_file`, `package`, `service`) | partial | 2026-10-24 |
-| Phase 1 delivery: Linux + container agent | to-do | 2026-10-23 |
-| Phase 2: Windows study (ACL, SCM, registry, packages, reboots) | to-do | 2026-10-23 |
+| YAML resource schema: JSON Schema generation and typed validation (15 verbs: `file`, `copy`, `template`, `line_in_file`, `block_in_file`, `get_url`, `package`, `service`, `container`, `user`, `group`, `cron`, `sysctl`, `mount`, `command`) | partial | 2026-10-24 |
+| Phase 1 delivery: Linux + container agent (installers ready; first release tag to do) | partial | 2026-11-10 |
+| Phase 2: Windows study (ACL, SCM, registry, packages, reboots): paths, SCM and facts decided and implemented ([WINDOWS.md](WINDOWS.md)); ACL model, registry verb, packages, reboots open | partial | 2026-11-10 |
 | Policy signing design (Ed25519, `core`/`external` modes, anti-rollback) | complete | 2026-10-23 |
 | `command` resource design (local allowlist, no shell, idempotency guard) | complete | 2026-10-23 |
-| `command` resource implementation | to-do | 2026-10-23 |
-| Windows agent approach (service, registry, DSC) | to-do | 2026-10-23 |
+| `command` resource implementation | complete | 2026-11-10 |
+| Windows agent (preview, [WINDOWS.md](WINDOWS.md)): `file`/`copy`/`template`/`line_in_file` with drive paths, `service` on the SCM, registry facts, Windows Service (`service install/uninstall`), private data directory; cross-compiled, not yet run on Windows | partial | 2026-11-10 |
+| Windows agent: green `windows` CI job (unit tests, smoke test with a real service and the aliases, MSI installed and removed on Windows Server 2022) | complete | 2026-11-15 |
+| Windows agent: a hand-run enrollment against a Core on Windows Server and Windows 11 | to-do | 2026-11-15 |
+| Windows agent: ACL parameters (`owner`/`group`/`mode` are refused today), `package` backend (MSI with pinned hash), remediation for Windows services, Event Log, `registry` verb, reboots, arm64, code signing | to-do | 2026-11-10 |
 | Workspace skeleton: policy, Core, Agent crates | complete | 2026-10-23 |
 | Workspace skeleton: Proxy crate | complete | 2026-10-23 |
 | Workspace skeleton: Operator crate (Kubernetes, kube-rs) | complete | 2026-11-01 |
@@ -99,7 +104,8 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Orphaned files removed when a version drops them, `keep_if_absent_in_policy`, after a clean cycle ([REMEDIATION.md](REMEDIATION.md)) | complete | 2026-11-01 |
 | Orphans: console preview of the paths a save would remove; offline CLI; `line_in_file` lines | to-do | 2026-11-01 |
 | Remediation: `verify` / `on_failure` / `stop` / `start` per service, atomic whole-policy rollback to the last known good, quarantine, inconsistent state in the Core, forced release (`agents:remediate`), audit events ([REMEDIATION.md](REMEDIATION.md)) | complete | 2026-11-01 |
-| Remediation: run on a real systemd host; Windows services and Podman containers; HTTP probe; console page to see and force an inconsistent agent | to-do | 2026-11-01 |
+| Remediation: run on a real systemd host (done 2026-11-15; it found that no rollback could ever start, fixed) | complete | 2026-11-15 |
+| Remediation: Windows services and Podman containers; HTTP probe; console page to see and force an inconsistent agent; `kill` and forced release on a real host | to-do | 2026-11-15 |
 | Repository layout: policies/files/templates/variables per tenant, group and host; folder-implied target; `target.agents`; variables from a repository; template repository ([REPOSITORY.md](REPOSITORY.md)) | complete | 2026-11-01 |
 | Online editor: Monaco in the console, validation as you type, commit to a new branch, `writable` sources, `content:edit` | complete | 2026-11-01 |
 | Repository: files and templates per group and host (layering by name, host > group > tenant > shared, with a preview) | to-do | 2026-11-01 |
@@ -109,8 +115,18 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Deferred: sidecar agent with environment PSK; per-pod identity; workload auth via projected ServiceAccount token | to-do | 2026-11-01 |
 | Agent: check/apply for `file`, `copy`, `line_in_file` (local YAML mode) | complete | 2026-10-23 |
 | Agent: `template`, `package` (apt/dnf/zypper/apk), `service` (systemd) | complete | 2026-10-23 |
-| Agent: `get_url`, `user`/`group`, `sysctl`, `cron`, `block_in_file`, `command`, containers | to-do | 2026-10-23 |
-| Agent: accept only signed effective policies (replace local YAML mode in production) | to-do | 2026-10-23 |
+| Agent CLI aliases: `delbert`/`dg` (commands that change) and `overlook` (commands that look), one executable chosen by its name; symlinks in deb/rpm, image and tarball, copies in the MSI and zip; verified on Linux (tests, Debian and Fedora containers), compiled for Windows | complete | 2026-11-14 |
+| Agent: `block_in_file`, `user`, `group`, `sysctl`, `cron` (`/etc/cron.d`, argv, local allow-list `DELBERT_CRON_ALLOW`); verified on a real Debian root (shadow tools) | complete | 2026-11-10 |
+| Agent: `get_url` (mandatory SHA-256, no request when the file is already right), `mount` (fstab line + mount/umount/remount), `command` (local allow-list with optional hash pin, argv, mandatory guard and timeout, declared user); run for real: HTTPS download, tmpfs mount, a command as `nobody` and a timeout | complete | 2026-11-10 |
+| `command`: the whole process group is killed at timeout | complete | 2026-11-15 |
+| `command`: exit code and the beginning of the output in the report and the audit event, with the policy's secrets masked | complete | 2026-11-15 |
+| `command`: supplementary groups of the user, policy-side hash of the executable | to-do | 2026-11-15 |
+| Agent: `authorized_key`, user passwords from secrets, authoritative group membership, per-user crontab spool, streaming download above 256 MiB, Windows counterparts (local users, Scheduled Tasks, commands) | to-do | 2026-11-10 |
+| MVP exit criteria ([PLAN.md](PLAN.md) phase 0): CI green, backup/restore drill, agent on real systemd, chart on K3s: done 2026-11-15; open: signed packages and the first tag `v0.1.0` | partial | 2026-11-15 |
+| New verbs in the console: form/snippets and schema completion in the policy editor (the YAML editor and the validation already accept them) | to-do | 2026-11-10 |
+| Orphans for the new verbs: a cron job, a download and a sysctl boot file are removed when they leave the policy | complete | 2026-11-15 |
+| Orphans: a block or a mount that leaves the policy stays (needs `state: absent`) | to-do | 2026-11-15 |
+| Agent: only signed policies on the real system: `apply` of an unsigned file needs a sandbox root or the local opt-in `DELBERT_ALLOW_LOCAL_POLICY` | complete | 2026-11-15 |
 | RBAC v2 design: tenant-scoped roles, `resource:action` permissions, optional per-tenant four-eyes approval ([RBAC.md](RBAC.md)) | complete | 2026-10-23 |
 | RBAC v2: tenant-scoped assignments, `resource:action` permissions, built-in roles, delegated tenant administration (migration `0010`) | complete | 2026-10-23 |
 | RBAC v2: approval workflow (`approval_required`, `active_version`, `policy_version_events`, migration `0011`) | complete | 2026-10-23 |
@@ -126,7 +142,7 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Frontend: manual accessibility review with a screen reader (axe covers only part of WCAG) | to-do | 2026-10-24 |
 | Frontend M4: live status (SSE), dashboard with overview endpoint, axe accessibility audit, performance budget, visual regression | complete | 2026-10-24 |
 | `git init` | complete | 2026-10-24 |
-| CI pipeline (tests, clippy, fmt, image build) | partial | 2026-10-24 |
+| CI pipeline: tests, clippy, images, `windows` (agent on Windows Server 2022, MSI), `packaging` (static build, deb/rpm in Debian and Fedora, chart lint, container installer), `kubernetes` (chart on K3s); all green on 2026-11-15 | complete | 2026-11-15 |
 | Audit browse and export API (`GET /v1/audit`, `/v1/audit/export`) | complete | 2026-10-23 |
 | Artifact storage outside PostgreSQL: local directory and S3-compatible (Garage verified) | complete | 2026-10-23 |
 | Artifacts: streaming upload (multipart/range) beyond 64 MiB, garbage collection of unreferenced objects, retention | to-do | 2026-10-23 |
@@ -147,9 +163,18 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Key rotation: policy signing key with overlap (in-band trust update, readiness API) | complete | 2026-10-23 |
 | Key rotation: internal CA, NATS issuer, secrets age key, proxy certificate ([ROTATION.md](ROTATION.md)) | complete | 2026-10-23 |
 | Quickstart and installation guides ([quickstart.md](quickstart.md), [install.md](install.md)) | complete | 2026-10-23 |
-| Kubernetes manifests verified on a real K3s cluster; NetworkPolicy, PodDisruptionBudget, Helm chart | to-do | 2026-10-23 |
-| Published images and release pipeline (registry, signed images, SBOM); agent packages (deb/rpm) and a static (musl) agent build | to-do | 2026-10-23 |
-| Quadlet units for single-host Podman; HA of NATS and the Core | to-do | 2026-10-23 |
+| Helm chart (`deploy/helm/delbert`: Core, NATS, web UI, optional PostgreSQL, generated passwords, NetworkPolicy for the database); `helm lint`/`template` in CI | complete | 2026-11-10 |
+| Helm chart installed on a real K3s (single node, in CI, with an agent outside the cluster and an upgrade) | complete | 2026-11-15 |
+| Helm chart: multi-node cluster, external PostgreSQL and ingress exercised; PodDisruptionBudget; drop the plain manifests of the control plane | to-do | 2026-11-15 |
+| Static (musl) builds of every binary; deb/rpm packages (nfpm) for agent, Core, proxy and tools with systemd units and service accounts; `install-agent.sh` | complete | 2026-11-10 |
+| Windows installer: MSI (WiX 5) built, installed and removed by CI; `install-agent.ps1` not run (needs a release) | partial | 2026-11-15 |
+| Release workflow on a tag: images on ghcr.io (cosign, SBOM, provenance), chart as OCI artifact, packages, MSI, install scripts, container bundle, `SHA256SUMS` (written, never run) | partial | 2026-11-10 |
+| Package signing: deb and rpm signed in CI and releases (repository secret, or a per-release staging key), `packaging/generate-signing-key.sh`, `install-agent.sh` verifies rpm with the published key | complete | 2026-11-15 |
+| Releases: first tag; arm64 images; an apt/dnf repository (what makes apt verify); signed MSI; a signing key of the owner in place of the staging one | to-do | 2026-11-15 |
+| Single-host container install (`deploy/container`: compose for Podman/Docker, `install.sh`, keys created by a one-shot container); verified with Docker | complete | 2026-11-10 |
+| `delbert-pki bootstrap`: every key and certificate of a new installation in one idempotent step | complete | 2026-11-10 |
+| Agents: fingerprint-pinned download of the CA certificate (`--ca-sha256`, public `GET /v1/ca` on the Core and the proxy, `delbert-pki fingerprint`); run against the container install | complete | 2026-11-15 |
+| Quadlet units for single-host Podman (the compose install covers the case today); HA of NATS and the Core | to-do | 2026-11-10 |
 | Rotation: proxy renewal verified in a live branch scenario; automatic reload (no restart) of the proxy and its site NATS; CA rotation reaching proxies without waiting for their renewal | to-do | 2026-10-23 |
 | Frontend M3, slice 1: users, roles and the permission matrix (`GET /v1/permissions`) | complete | 2026-10-24 |
 | Frontend M3, slice 2: profile (TOTP set-up, sessions, API tokens) | complete | 2026-10-24 |

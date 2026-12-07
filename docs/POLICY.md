@@ -2,7 +2,7 @@
 
 **This is the authoring format for administrators.** The Core compiles it into per-endpoint *effective policies* (canonical JSON, JCS RFC 8785, Ed25519/JWS-signed, sensitive fields encrypted per agent) and sends only that to agents; agents never see YAML. Declarative, Ansible-inspired resource vocabulary. Unlike Ansible, a policy describes a **desired state** that the agent converges continuously (check → apply only if drifted), never a one-shot task list. See [ABSTRACT.md](ABSTRACT.md) §3 for signing and the execution principle (agents only).
 
-Status: **draft v0.1**, phase 1 = Linux + containers. Windows: see [Windows (phase 2)](#windows-phase-2).
+Status: **draft v0.1**, phase 1 = Linux + containers. Windows (preview): see [Windows (phase 2)](#windows-phase-2) and [WINDOWS.md](WINDOWS.md).
 
 ## Structure
 
@@ -65,22 +65,23 @@ A policy (and the variables and tenant files of a content repository) may contai
 | `file` | Path state | `path`, `state` (file, directory, link, absent), `owner`, `group`, `mode`, `target` | file |
 | `copy` | Static file from artifact or inline | `src`/`content`, `dest`, `owner`, `group`, `mode` | copy |
 | `template` | Rendered file | `src`, `dest`, `vars`, ownership/mode | template |
-| `line_in_file` | Ensure a line | `path`, `line`, `regexp`, `state`, `insert_after`/`insert_before` | lineinfile |
-| `block_in_file` | Ensure a marked block | `path`, `block`, `marker` | blockinfile |
-| `get_url` | Download | `url`, `dest`, `sha256` (**mandatory**), ownership/mode | get_url |
+| `line_in_file` | Ensure a line is there, or (`state: absent`) that it is not | `path`, `line`, `regexp`, `state`, `insert_after`/`insert_before` | lineinfile |
+| `block_in_file` | Ensure a marked block (**implemented**) | `path`, `block`, `marker`, `state` | blockinfile |
+| `get_url` | Download (**implemented**, see "Downloads") | `url`, `dest`, `sha256` (**mandatory**), ownership/mode | get_url |
 | `package` | OS packages | `name`, `state` (present, absent, latest); backend auto-detected (apt, dnf, zypper, apk) | package |
 | `service` | Service manager (systemd) | `name`, `state` (started, stopped, restarted, reloaded), `enabled` | service |
-| `user` / `group` | Local accounts | `name`, `state`, `uid`/`gid`, `shell`, `groups` | user, group |
-| `sysctl` | Kernel parameter | `key`, `value`, `persist` | sysctl |
-| `cron` | Scheduled job | `name`, `schedule`, `command` (subject to `command` rules) | cron |
-| `command` | Restricted exec | see ABSTRACT §3 | command |
+| `user` / `group` | Local accounts (**implemented**, see "Users and groups") | `name`, `state`, `uid`/`gid`, `group`, `groups`, `shell`, `home`, `comment`, `system`, `create_home` | user, group |
+| `sysctl` | Kernel parameter (**implemented**) | `key`, `value`, `persist` | sysctl |
+| `cron` | Scheduled job (**implemented**, off by default: see "Scheduled jobs") | `name`, `schedule`, `user`, `command` (argv), `env`, `state` | cron |
+| `mount` | Filesystem in `/etc/fstab` and mounted (**implemented**, see "Mounts") | `path`, `src`, `fstype`, `opts`, `state` (mounted, present, unmounted, absent), `dump`, `passno` | mount |
+| `command` | Restricted exec (**implemented**, off by default: see "Commands") | `argv`, `creates`/`onlyif`/`unless`, `user`, `timeout_seconds`, `cwd`, `env` | command |
 | `container` | Docker/Podman container (**implemented**, see "Containers") | `name`, `image` (digest recommended), `state`, `ports`, `volumes`, `env`, `env_from`, `secret_from`, `restart`, `command`, `engine` | docker_container |
 | `container_volume` / `container_network` | Docker/Podman objects | `name`, `state`, driver options | docker_volume/network |
 
 Notes:
 
 - `template` uses **MiniJinja** (Jinja2-compatible, Apache-2.0), sandboxed: no file, env or exec access. Rendering happens **on the agent**, so secrets in `vars` never need to be rendered by the server.
-- `line_in_file`/`block_in_file` are idempotent by construction (regexp match or marker); they never append blindly.
+- `line_in_file`/`block_in_file` are idempotent by construction (regexp match or marker); they never append blindly. See "Lines and blocks".
 - `get_url` without `sha256` is rejected at validation.
 - `command` is the only verb that runs arbitrary programs; all others use native implementations.
 - Kubernetes objects are not a host verb: they are managed by the in-cluster Operator via CRDs (`kube-rs`), using the same signed-policy mechanism.
@@ -95,8 +96,11 @@ Several policies can reach the same endpoint. Each verb defines a **resource key
 | `line_in_file` | path + `regexp` (or the line itself) |
 | `block_in_file` | path + `marker` |
 | `package`, `service` | name |
-| `user`, `group` | name |
+| `user`, `group` | name (each in its own namespace) |
 | `sysctl` | key |
+| `cron` | name |
+| `mount` | mount point |
+| `command` | none (a command is identified by its resource id) |
 | `container*` | kind + name |
 
 Same key and identical normalized parameters → merged. Same key, different parameters → **conflict**. Disjoint parts of one object (different lines of one file) do not conflict. Resolution happens only in the Core (the agent receives a single, already resolved, signed policy).
@@ -131,6 +135,169 @@ Within a single policy the same rules are already enforced at validation time: t
 - `service` (systemd): `started`/`stopped` and `enabled` are states; `restarted`/`reloaded` are one-shot actions allowed **only on handlers**, otherwise they could never converge.
 - `template`: MiniJinja, rendered on the agent with `vars` (see "Variables" below) and `facts` (see "Facts"). Undefined variables are errors; no loader, no file or command access. Trailing newlines are preserved.
 - System commands are executed as argv vectors (no shell) and are refused when the agent runs with a sandbox `--root`.
+
+## The command line
+
+One executable of the agent, three names. The name it is started with chooses the commands:
+
+| Name | Commands | Meaning |
+|------|----------|---------|
+| `delbert`, `dg` | `apply`, `apply-signed`, `enroll`, `run`, `service` (Windows) | **imperative**: they change the host or its identity |
+| `overlook` | `validate`, `schema`, `check`, `check-signed` | **analysis**: they look, report drift and change nothing |
+| `delbert-agent` | all of the above | the full name: services, containers and scripts keep using it |
+
+```sh
+overlook validate policy.yaml        # does it parse and validate?
+overlook check policy.yaml           # what would change? exit 0 compliant, 2 drift, 1 failure
+dg apply policy.yaml --root /tmp/try # converge a sandbox directory (same as: delbert apply ...)
+overlook check-signed policy.jws --trusted-keys trusted-keys.txt --agent-id web-01 --tenant acme
+```
+
+**Unsigned files.** A managed host applies only policies signed by the Core: `apply-signed` and the agent service. `delbert apply file.yaml` on the real system is refused (exit code 3) unless the local configuration allows it (`DELBERT_ALLOW_LOCAL_POLICY=true` in `/etc/delbert/agent.env`, or `--allow-local-policy`); with `--root <directory>` it always works, because a sandbox root cannot touch the host. `overlook check file.yaml` is never refused: it changes nothing.
+
+A command of the other family is refused with a pointer and **exit code 64** (`overlook apply` → "use `delbert apply` or `dg apply`"), so a habit cannot change a host by accident, and a read-only job (monitoring, a pipeline) can be given `overlook` alone. Exit codes: 0 compliant, 1 failure, 2 drift, 3 signed policy rejected, 64 wrong family of command.
+
+"Looking" has one caveat: `check` runs the **guards** of `command` resources (`onlyif`, `unless`), which are programs of the local allow-list that must not change anything (see "Commands"); everything else in `check` only reads (`get_url` compares the hash and downloads nothing, `package` and `service` only query).
+
+The aliases are symlinks to `delbert-agent` (deb/rpm, the container image, the `.tar.gz`) or copies of it (Windows MSI and zip, which also put the install folder on `PATH`). The Core, the proxy and the key tools keep their own names (`delbert-core`, `delbert-proxy`, `delbert-pki`, `delbert-sign`). Checking `dg` and `overlook` against distribution packages was not conclusive: on a host that already has a command of that name the symlink will collide; call `delbert-agent` there.
+
+## Lines and blocks
+
+```yaml
+- id: no-root-ssh              # make sure a setting is there, replacing whatever the line said
+  line_in_file: { path: /etc/ssh/sshd_config, regexp: '^#?\s*PermitRootLogin\b', line: "PermitRootLogin no" }
+- id: no-debug                 # remove a configuration line: every line that matches goes
+  line_in_file: { path: /etc/app/app.conf, regexp: '^\s*debug\s*=', line: "", state: absent }
+- id: no-legacy-host           # without regexp: the exact line
+  line_in_file: { path: /etc/hosts, line: "10.0.0.9 legacy", state: absent }
+- id: backends                 # several lines kept together between two markers
+  block_in_file:
+    path: /etc/hosts
+    marker: "# {mark} app backends"
+    block: |
+      10.0.0.1 db
+      10.0.0.2 cache
+```
+
+- `line_in_file` with `state: absent` removes all the lines matching `regexp` (or equal to `line`); `line` is required by the format and ignored when a `regexp` is given. A missing file is compliant.
+- `block_in_file` writes `block` between a BEGIN and an END line made from `marker` (`{mark}` is replaced; default `# {mark} DELBERT MANAGED BLOCK`). The block is replaced in place when the markers exist and appended at the end otherwise; `state: absent` removes it with its markers. Give each block of a file its own marker: two blocks with the same marker are a conflict. A BEGIN without its END fails the resource (the file is not guessed at). The file must exist (`file` creates it); a `copy`/`template` of the same path is a conflict.
+- Neither is removed when it leaves the policy (unlike files, downloads, cron jobs and sysctl boot files): declare `state: absent` for a version, then drop the resource.
+
+## Users and groups
+
+```yaml
+- id: deploy-group
+  group: { name: deploy, gid: 1800 }
+- id: deploy-user
+  user: { name: deploy, uid: 1800, group: deploy, groups: [www-data], shell: /bin/bash, home: /home/deploy, comment: "Deploy user", create_home: true }
+  depends_on: [deploy-group]
+- id: former-employee
+  user: { name: jdoe, state: absent }
+```
+
+- Local accounts only: the state is read from `/etc/passwd` and `/etc/group`, changes go through `groupadd`/`groupmod`/`groupdel` and `useradd`/`usermod`/`userdel` (argv, no shell), which keep `shadow` and `gshadow` consistent. LDAP/AD accounts are neither seen nor touched. The tools must be installed (they are on every mainstream distribution; on Alpine add the `shadow` package).
+- **No password is ever set:** a new account is locked for password login. Give access with keys (`copy` to `~/.ssh/authorized_keys`) or `sudo` rules delivered as files.
+- **`root`, uid 0 and gid 0 are refused** by validation: no policy can create a second superuser or change the first.
+- Only what is declared is compared and changed (`uid`, primary `group`, `shell`, `home`, `comment`). `groups` is **additive**: the user is added to the listed groups, other memberships are left alone. `system` and `create_home` matter only when the account is created; changing `home` later does not move the directory.
+- `state: absent` runs `userdel` / `groupdel`: the home directory and the user's files stay where they are, nothing is deleted by inference.
+- The primary group must exist before the user: declare it and use `depends_on`.
+- Not on Windows.
+
+## Kernel parameters
+
+```yaml
+- id: forwarding
+  sysctl: { key: net.ipv4.ip_forward, value: "1" }
+```
+
+The value is read and written directly in `/proc/sys` (no command is run) and, unless `persist: false`, also written to `/etc/sysctl.d/90-delbert-<key>.conf` so it survives a reboot. Values compare with runs of blanks as one. An unknown key fails the resource. When the resource leaves the policy the boot file is removed (unless `keep_if_absent_in_policy: true`); the running value is left as it is until the next boot. Not on Windows.
+
+## Scheduled jobs
+
+```yaml
+- id: nightly-backup
+  cron:
+    name: backup                      # the file /etc/cron.d/backup
+    schedule: "30 2 * * 1-5"          # five fields, or @hourly @daily @weekly @monthly @yearly @reboot
+    user: backup                      # the account it runs as (default root): system-wide or per user
+    command: [/usr/local/bin/backup.sh, --target, /srv/backup]
+    env: { MAILTO: ops@example.com }
+```
+
+A scheduled job is a way to run a program, so it follows the rules of the `command` resource ([ABSTRACT.md](ABSTRACT.md) §3):
+
+- **Off by default, enabled only on the host.** The executable (`command[0]`, an absolute path) must be on the agent's local allow-list: `DELBERT_CRON_ALLOW=/usr/local/bin/backup.sh:/usr/bin/certbot` in `/etc/delbert/agent.env` (or `--cron-allow`). Without it every `cron` resource fails with a message that says so. No policy, variable or fact can change the list.
+- **An argv, not a shell line.** Each argument is quoted when the cron line is written, and `%` is escaped, so pipes, redirections, `;`, `$(...)` are plain text for the program. Need a pipeline? Deliver a script with `copy` and schedule the script.
+- `env` accepts only `MAILTO`, `MAILFROM`, `CRON_TZ`, `TZ`, `LANG`, `LC_ALL`, `RANDOM_DELAY` (not `SHELL` or `PATH`, which would choose what really runs).
+- One job per resource, one file per job (`/etc/cron.d/<name>`, mode 0644, written crash-safely); the agent runs nothing itself. A file of that name that Delbert did not write is never replaced or removed. `state: absent` removes the job and needs no allow-list. A job that leaves the policy is removed too, after the next clean cycle, like a file (`keep_if_absent_in_policy: true` keeps it).
+- Per-user crontabs (`crontab -e` spool) are not edited: a job for a user is a job in `/etc/cron.d` with `user:`. `/etc/cron.d` must exist (a cron daemon is installed). Not on Windows (Scheduled Tasks are a separate verb to design).
+
+The allow-list is a guard against mistakes and against a job nobody on the host agreed to, not a sandbox: a policy can also deliver files, so trust in the Core's signing key remains the boundary.
+
+## Downloads
+
+```yaml
+- id: exporter
+  get_url:
+    url: "https://downloads.example.com/node_exporter-1.9.0.tar.gz"
+    dest: /opt/node_exporter.tar.gz
+    sha256: 6f0b0e7a...   # 64 hexadecimal digits, mandatory
+    mode: "0644"
+```
+
+The agent downloads the file itself (outbound HTTPS, the system's trust store, the proxy of its environment). The content is pinned: a destination that already has the hash is compliant **without any request**; a download is kept in memory, hashed, and written crash-safely only when the hash matches, so a wrong or tampered file changes nothing on the host. A local change is drift and is repaired from the source. `http://` is accepted (the hash protects the content, not its confidentiality); credentials in the URL are refused. Limit: 256 MiB. A download that leaves the policy is removed like any managed file. Prefer an artifact with `copy` when the Core can hold the file: it needs no route from the host to the Internet and survives the source disappearing.
+
+## Mounts
+
+```yaml
+- id: share-dir
+  file: { path: /srv/share, state: directory }
+- id: share
+  mount: { path: /srv/share, src: "nas.example.com:/export", fstype: nfs, opts: "ro,noexec" }
+  depends_on: [share-dir]
+```
+
+| `state` | `/etc/fstab` | Mounted now |
+|---------|--------------|-------------|
+| `mounted` (default) | line present | yes |
+| `present` | line present | left as it is |
+| `unmounted` | line present | no |
+| `absent` | line removed | no |
+
+- One line of `/etc/fstab` is edited (replaced where it is, the rest byte for byte, written crash-safely); an existing line that says the same in another layout is left alone. Then `mount <path>` / `umount <path>` (argv, no shell) act on that line, so the file and the running system cannot disagree. What is mounted is read from `/proc/mounts`.
+- Changed options are applied with `mount -o remount`. A different `src` or `fstype` on a mounted filesystem needs an unmount, which is never done by inference: declare `unmounted` for one version.
+- A busy filesystem fails the resource and leaves `/etc/fstab` as it was. The mount point must exist (`file` + `depends_on`). `/` is refused; fields with blanks are refused.
+- A mount that leaves the policy stays: use `state: absent`. Not on Windows.
+
+## Commands
+
+```yaml
+- id: init-db                       # runs once: the marker does not exist yet
+  command:
+    argv: [/usr/local/bin/init-db, --schema, /etc/app/schema.sql]
+    creates: /var/lib/app/.initialised
+    user: app
+    timeout_seconds: 300
+- id: reload-app                    # a handler: runs when something that notifies it changed
+  handler: true
+  command:
+    argv: [/usr/sbin/nginx, -s, reload]
+    onlyif: [/usr/sbin/nginx, -t]   # only if the configuration is valid
+    user: root
+    timeout_seconds: 30
+```
+
+The only verb that runs a program chosen by the policy ([ABSTRACT.md](ABSTRACT.md) §3). Every rule is enforced by the agent:
+
+- **Off by default, enabled only on the host.** Every executable, guards included, must be on the agent's local allow-list: `DELBERT_COMMAND_ALLOW=/usr/local/bin/init-db:/usr/sbin/nginx` in `/etc/delbert/agent.env` (or `--command-allow`). An entry can pin the content: `/usr/local/bin/init-db@<sha256>`. Without the list every `command` fails, in check mode too, with a message that says so. No policy, variable or fact can change it.
+- **No shell.** `argv` goes to the program as it is: no expansion, pipes or redirections. Deliver a script with `copy` (pinned artifact) and allow the script.
+- **A guard is mandatory** (validation refuses a command without one): `creates` (run while the path does not exist), `onlyif` (run if this argv exits 0), `unless` (run if it exits non-zero). All the declared guards must agree. Guards run at every check, as the same user: they must not change anything.
+- **It must converge.** After a successful run the guard is asked again and must say "no need": otherwise the resource fails (`not converged`). The exception is a command on a **handler**: it is an action that runs when notified and its guard is only a precondition.
+- **Declared user, mandatory timeout, closed environment.** `user` is required (`root` included; another account is looked up in `/etc/passwd`, its supplementary groups are not applied). At `timeout_seconds` (1 to 3600) the program is killed, with every process it started (its process group), and the resource fails. It sees only `PATH`, `HOME`, `USER`, `LOGNAME`, `LC_ALL=C` and the policy's `env` (`LD_*` refused); the working directory is `cwd` or `/`.
+- **What is recorded.** A run is a `resource.changed` audit event (a failure: `resource.failed`) with the program (never its arguments), the guard's reason, the exit code and the first 200 characters of its output and of its error output. **Secrets are masked first:** every value of the policy's `spec.secrets` found in the output is replaced by `***` before anything is cut, logged or sent. Masking knows only those values: a program that prints a secret it got elsewhere (its own configuration, a vault) is not recognised, so do not point `command` at programs that print credentials.
+- Not on Windows. A sandbox `--root` never runs anything.
+
+As for `cron`, the allow-list is a guard, not a sandbox: a policy can also deliver files. An allowed interpreter (`/bin/sh`, `python3`) allows everything: list programs and scripts, not interpreters, and pin scripts with their hash.
 
 ## Facts
 
@@ -218,7 +385,14 @@ Every verb implements:
 
 ## Windows (phase 2)
 
-Deferred. Intended baseline paradigm: **copy, insert into file, restart service**, reusing the same verb names where semantics are portable (`copy`, `template`, `line_in_file`, `service`, `get_url`). Items to study before design:
+The baseline paradigm is implemented as a preview ([WINDOWS.md](WINDOWS.md)): **copy, insert into file, restart service**, with the same verb names (`file`, `copy`, `template`, `line_in_file`, `service`).
+
+- **Paths:** a path is absolute when it starts with `/` or with a drive (`C:/app/app.conf`, `C:\app\app.conf`); `..` is refused with either separator. A drive path fails on a non-Windows agent, so scope such resources with `when: "facts.os_family == 'windows'"`.
+- **Attributes:** `owner`, `group` and `mode` fail on Windows (they are not ignored); files inherit the ACL of their directory.
+- **Services:** `started`, `stopped`, `restarted`, `enabled` map to the Service Control Manager; `reloaded` fails.
+- **Not on Windows yet:** `package`, `container`, remediation (`verify` / `on_failure`).
+
+Still to study before design:
 
 - permissions: POSIX `mode`/`owner` vs ACLs (new `acl` parameters rather than overloading `mode`);
 - Service Control Manager semantics (start type, recovery, dependencies);

@@ -166,3 +166,81 @@ Run by hand on 2026-11-01 (Podman 5 rootless for the Core stack, rootful Podman 
 5. In the cluster: `kubectl apply -k deploy/kubernetes/operator`, ConfigMap `delbert-ca`, Secret `delbert-operator-enroll`; the Core is on the host, so `DELBERT_CORE_URL=https://core:8080` plus `hostAliases` (`core` → the Podman bridge gateway, `10.88.0.1`). Namespace `shop` with the RoleBinding to `delbert-operator-delivery`, a `Deployment` using `envFrom` and a volume, and a `DelbertBinding` (`tenant: acme`, `environment: prod`, `restartWorkloads`).
 6. Checked (resync set to 10 s with `DELBERT_RESYNC_SECS`): the scenarios listed in [OPERATOR.md](OPERATOR.md) "Verified on a real cluster".
 7. Clean-up, only what was created: `podman compose -p delbert-k8s -f compose.e2e.yaml down -v` and `sudo podman rm -f delbert-k3s-test`.
+
+## Installers
+
+What was run, and how to repeat it ([install.md](install.md) has the summary table).
+
+- **Static binaries:** `cargo zigbuild --release --target x86_64-unknown-linux-musl --workspace` (cargo-zigbuild 0.x with zig 0.17 from PyPI): every binary links statically.
+- **Container install:** thin images from those binaries (`FROM debian:13-slim`, the binary copied in; tags `localhost/delbert-core:test` and `localhost/delbert-tools:test`), then `deploy/container/install.sh --host delbert.example.com --registry localhost --version test --no-web --no-pull` with Docker 29. Seen: the one-shot container wrote the keys, NATS came up with the callout, the Core logged `nats: core authorized` and answered `/healthz` through the published port with the generated CA; a second run of the script changed nothing. With `DELBERT_MFA_REQUIRED=none` for the test: tenant, policy and enrollment key created through the API; `delbert-agent run` in a `debian:13-slim` container reached the Core and NATS by the published name (`--add-host delbert.example.com:host-gateway`), enrolled, applied the policy (`compliant: true` in `GET .../agents`). The policy carried a `C:/...` resource guarded by `when: facts.os_family == 'windows'`: accepted by the Core, not applicable on the Linux agent.
+- **Packages:** nfpm was not available where this was developed, so the package *content* was laid down by hand in `debian:13-slim` and `fedora:latest` containers (binaries, units, configuration files, the maintainer scripts run in order) and the checks of `packaging/test-packages.sh` passed on both: service accounts, modes, `delbert-core --check-config` on the packaged `core.toml` after `delbert-pki bootstrap`, agent `apply`/`check`. The real `.deb`/`.rpm` are built and installed by the `packaging` CI job.
+- **Windows:** `cargo zigbuild --target x86_64-pc-windows-gnu -p delbert-agent -p delbert-proxy -p delbert-pki -p delbert-wire --tests --bins` compiles and links. Nothing was executed on Windows; `packaging/windows/smoke-test.ps1` and the MSI install run in the `windows` CI job.
+- **Helm chart:** not rendered locally; `helm lint` and two `helm template` variants run in the `packaging` CI job.
+
+## The account, cron, sysctl and block verbs on a real root
+
+Unit tests use a fake command runner and a sandbox root. To see the real tools, run the static agent as root in a throw-away `debian:13-slim` container (`mkdir /etc/cron.d` first: the image has no cron) with a policy that declares a group, a user in it (uid, supplementary group, shell, home, `create_home`), `user: { name: games, state: absent }`, a `cron` job, a `block_in_file` and a `line_in_file` with `state: absent`:
+
+```sh
+delbert-agent check policy.yaml                                              # drift, exit 2
+delbert-agent apply policy.yaml --allow-local-policy --cron-allow /usr/local/bin/backup.sh   # everything "changed", exit 0 (the opt-in for an unsigned file was added later)
+DELBERT_CRON_ALLOW=/usr/local/bin/backup.sh delbert-agent check policy.yaml  # everything "ok", exit 0
+```
+
+Seen on 2026-11-10: `deploy:x:1800:1800:Deploy user:/home/deploy:/bin/bash`, `groups=1800(deploy),33(www-data)`, the home created, `games` gone, `/etc/cron.d/backup` 0644 root with `30 2 * * 1-5 deploy /usr/local/bin/backup.sh --to '/srv/backup dir' 100\%`, both `debug` lines removed and the block appended. `sysctl` was exercised only against a sandbox tree (`/proc/sys` is read-only in an unprivileged container), and no cron daemon read the file.
+
+## `get_url`, `mount` and `command` for real
+
+- **`get_url`:** on the development host with a sandbox root (`delbert-agent apply get.yaml --root /tmp/r`): a file fetched over HTTPS from `raw.githubusercontent.com` with its real hash was written (identical to the local copy); the same URL with a wrong hash failed with "nothing was written" and left no file.
+- **`mount` and `command`:** the static agent as root in `docker run --privileged debian:13-slim`, policy: a directory, a `tmpfs` mounted on it (`opts: "size=8m,noexec"`), a command `touch` with `creates` as `user: nobody`, and a `sleep 30` with `timeout_seconds: 2`. Seen on 2026-11-10: without `DELBERT_COMMAND_ALLOW` the commands fail with the allow-list message; with it, `/proc/mounts` shows `tmpfs /srv/scratch tmpfs rw,noexec,relatime,size=8192k`, `/etc/fstab` has the line, the marker file belongs to uid 65534, the slow command is reported as `timed out after 2s and was killed`; a second check finds mount and marker compliant. Not run: NFS or block devices, `remount` on a real mount, a busy unmount.
+
+## Backup and restore drill
+
+Run on 2026-11-15 with Docker 29 on the container install (thin images from the static binaries, no web UI), following [install.md](install.md) "Backup and restore" to the letter.
+
+1. State: a tenant, a template artifact, a policy that uses it, an agent enrolled and compliant; 11 audit events, `GET /v1/audit/verify` clean.
+2. Backup with the three documented commands (`pg_dump -Fc`, the keys volume, the Core volume) plus `.env`.
+3. Disaster: `compose down -v` (every volume removed). The agent container kept running with its identity.
+4. Restore with the commands now in install.md (keys and Core data into fresh volumes first, `pg_restore --no-owner` into the database the init script prepared, `./install.sh`).
+5. Seen: `{"events":12,"first_bad":null}` (the new login is the twelfth), the same CA, the policy listed, the agent reconnected by itself and reported compliant; the runtime role still has SELECT and INSERT but neither UPDATE nor DELETE on `audit_events`; after deleting the agent's artifact cache and the rendered file, the file came back (the artifact was downloaded from the restored store).
+
+What the drill changed: the restore steps did not say that the keys must be back **before** the first start (an empty keys volume makes the one-shot service create a new CA); the order and the exact commands are now documented. Not covered: Kubernetes and package installs, S3 artifacts, content directories with data, a restore on a different host name.
+
+## The agent on a real systemd
+
+Run on 2026-11-15: systemd 257 as PID 1 in a privileged `debian:13-slim` container (`--privileged --cgroupns=host`, `/lib/systemd/systemd` as the command), joined to the network of the container install. It is a real systemd, not a virtual machine: no kernel of its own, no boot. The agent package was a `.deb` built with `dpkg-deb` from the same files, modes and maintainer scripts as `packaging/nfpm/agent.yaml` (nfpm builds the published one in CI). A test unit `demo.service` runs a script that exits 1 when `/etc/demo.conf` says `mode=bad`.
+
+| Step | Seen |
+|------|------|
+| `install-agent.sh --package ... --core-url ... --psk ...` | package installed, unit enabled and started, agent enrolled; the key removed from `/etc/delbert/agent.env` (0600 root); `/var/lib/delbert` 0700 |
+| Policy v1: `copy` of the configuration, `service: { name: demo, state: started, enabled: true }`, a restart handler with `remediation` | `demo` active and enabled, agent compliant |
+| `systemctl disable --now demo` by hand | started and enabled again at the next cycle |
+| `dpkg -i` of a newer package | service restarted by the upgrade, `agent.env` kept |
+| Policy v4 with `mode=bad`, `on_failure: rollback` | `demo stopped being active 1 s after it came up` → `RolledBack: demo: already stopped; re-applied the last known good policy v3 (3 resources changed); demo: started and verified`; configuration back to `mode=good`; the Core shows `remediation.state: rolled_back`, `failed_version: 4`, `running_version: 3`, `compliant: false`; audit event `agent.policy.rolled_back`; the quarantine held in the following cycles |
+| `dpkg -r delbert-agent` | service stopped and disabled; identity and `agent.env` kept |
+
+**What the run found.** The first attempt ended with `rollback requested but there is no last known good policy`: the agent read the issue time of the stored policy with the standard base64 alphabet, while a token is base64url without padding, so the last known good policy was never usable and a rollback could not happen on any host. Fixed (`delbert_wire::jws::token_issued_at`, with a test on real signed tokens). The unit tests had only exercised the remediation with a policy handed to it.
+
+Also seen, and left as it is: a `Type=simple` service that dies right after `systemctl start` is reported as started by systemd, so a `service: started` resource without `remediation.verify` shows "changed" at every cycle instead of a failure. Not run: an RPM host, `kill: after_timeout` on a service that will not stop, `stop` without rollback, a forced release.
+
+## The chart on K3s
+
+`deploy/helm/test-on-k3s.sh <registry> <tag> <delbert-pki> <delbert-agent>` against any cluster that `kubectl` and `helm` point at; the `kubernetes` CI job runs it on a single-node K3s v1.31.14 installed on the runner (first green run: 2026-11-15, CI run 19). It creates the keys and the `delbert-pki` Secret, runs `helm install --wait` (Core as a thin image from the static binary, the real web image, the bundled PostgreSQL and NATS), reaches `/healthz` through the LoadBalancer Service with the generated CA, logs in with the generated admin password, creates a tenant, a policy and an enrollment key, starts an agent **outside** the cluster (the runner itself, sandbox root) and waits for it to report compliant; then `helm upgrade` with changed values and checks that the generated passwords did not change, the audit chain verifies and the agent finds the restarted Core by itself.
+
+It could not be run where this was developed: K3s starts in a privileged container there, but its pods do not (`runc create failed` in the nested sandbox). Not covered: an external database, the ingress of the web UI, more than one node, a K3s newer than 1.31.
+
+## What CI proved on its first runs (2026-11-10 to 2026-11-15)
+
+The jobs added with the installers went to `main` without anybody seeing a run. What happened when they ran:
+
+| Job | First result | What had to change |
+|-----|--------------|--------------------|
+| `windows` | green at the first run | nothing: unit tests, smoke test, MSI install and removal on Windows Server 2022 |
+| `packaging`: packages | failed | nfpm does not expand variables in `contents.src` (the script fills the placeholders); Fedora's rpm refuses unsigned packages (`--nosignature` until they are signed) |
+| `packaging`: Helm | green once reached | nothing: `helm lint` and both `helm template` variants |
+| `packaging`: container installer | failed | the runner has Podman installed and Docker running: the installer now picks an engine whose compose really answers, and has `--engine` |
+| `kubernetes` | green at the first run | nothing |
+
+## Enrollment with the CA fingerprint
+
+Run on 2026-11-15 against the container install (Docker): `delbert-pki --dir /keys fingerprint` in the keys volume printed the SHA-256; `GET /v1/ca` answered without credentials; in a `debian:13-slim` container that never had `ca.pem`, `delbert-agent enroll --core-url ... --psk ... --ca-sha256 <64 times a>` ended with `the server's CA certificate does not have the pinned fingerprint: refusing` and `--ca-sha256 <the fingerprint>` with `enrolled as acme/pin-01`; the agent was then listed by the Core. Not run: through a proxy, during a CA rotation (two certificates in the bundle), from the MSI.

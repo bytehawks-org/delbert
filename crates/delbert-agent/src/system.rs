@@ -1,7 +1,7 @@
-//! Verbs that drive system tools: `package` and `service` (systemd).
+//! Verbs for the system itself: `package` and `service` (through system tools), `sysctl`.
 
-use anyhow::{Result, bail};
-use delbert_policy::{PackageSpec, PackageState, ServiceSpec, ServiceState};
+use anyhow::{Context, Result, bail};
+use delbert_policy::{PackageSpec, PackageState, ServiceSpec, ServiceState, SysctlSpec};
 
 use crate::engine::Ctx;
 use crate::runner::Refused;
@@ -106,7 +106,7 @@ impl Verb for PackageSpec {
     }
 }
 
-// --- service (systemd) ---------------------------------------------------------
+// --- service (systemd; Windows services are in `winsvc`) ---------------------------------------------------------
 
 fn systemctl(ctx: &Ctx, args: &[&str]) -> Result<crate::runner::CmdOutput> {
     let mut argv = vec!["systemctl"];
@@ -114,56 +114,129 @@ fn systemctl(ctx: &Ctx, args: &[&str]) -> Result<crate::runner::CmdOutput> {
     ctx.runner.run(&argv)
 }
 
+/// Compiled everywhere (its tests run on every platform), used on Unix only.
+#[cfg_attr(windows, allow(dead_code))]
+fn systemd_check(spec: &ServiceSpec, ctx: &Ctx) -> Result<Check> {
+    let mut drift = Vec::new();
+    match spec.state {
+        Some(ServiceState::Restarted | ServiceState::Reloaded) => return Ok(Check::Drift(vec!["action".into()])),
+        Some(want @ (ServiceState::Started | ServiceState::Stopped)) => {
+            let active = systemctl(ctx, &["is-active", "--quiet", &spec.name])?.ok();
+            match (want, active) {
+                (ServiceState::Started, false) => drift.push("not running".to_string()),
+                (ServiceState::Stopped, true) => drift.push("running".to_string()),
+                _ => {}
+            }
+        }
+        None => {}
+    }
+    if let Some(want) = spec.enabled {
+        let enabled = systemctl(ctx, &["is-enabled", "--quiet", &spec.name])?.ok();
+        if enabled != want {
+            drift.push(if want { "not enabled" } else { "enabled" }.to_string());
+        }
+    }
+    Ok(if drift.is_empty() { Check::Compliant } else { Check::Drift(drift) })
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn systemd_apply(spec: &ServiceSpec, ctx: &Ctx) -> Result<()> {
+    let run = |args: &[&str]| -> Result<()> {
+        let mut argv = vec!["systemctl"];
+        argv.extend_from_slice(args);
+        ctx.runner.run(&argv)?.check(&argv).map(drop)
+    };
+    let is_active = || systemctl(ctx, &["is-active", "--quiet", &spec.name]).map(|o| o.ok());
+    match spec.state {
+        Some(ServiceState::Started) if !is_active()? => run(&["start", &spec.name])?,
+        Some(ServiceState::Stopped) if is_active()? => run(&["stop", &spec.name])?,
+        Some(ServiceState::Restarted) => run(&["restart", &spec.name])?,
+        Some(ServiceState::Reloaded) => run(&["reload", &spec.name])?,
+        _ => {}
+    }
+    if let Some(want) = spec.enabled {
+        let enabled = systemctl(ctx, &["is-enabled", "--quiet", &spec.name])?.ok();
+        if enabled != want {
+            run(&[if want { "enable" } else { "disable" }, &spec.name])?;
+        }
+    }
+    Ok(())
+}
+
 impl Verb for ServiceSpec {
+    /// systemd on Unix, the Service Control Manager on Windows.
     fn check(&self, ctx: &Ctx) -> Result<Check> {
-        let mut drift = Vec::new();
-        match self.state {
-            Some(ServiceState::Restarted | ServiceState::Reloaded) => return Ok(Check::Drift(vec!["action".into()])),
-            Some(want @ (ServiceState::Started | ServiceState::Stopped)) => {
-                let active = systemctl(ctx, &["is-active", "--quiet", &self.name])?.ok();
-                match (want, active) {
-                    (ServiceState::Started, false) => drift.push("not running".to_string()),
-                    (ServiceState::Stopped, true) => drift.push("running".to_string()),
-                    _ => {}
-                }
-            }
-            None => {}
-        }
-        if let Some(want) = self.enabled {
-            let enabled = systemctl(ctx, &["is-enabled", "--quiet", &self.name])?.ok();
-            if enabled != want {
-                drift.push(if want { "not enabled" } else { "enabled" }.to_string());
-            }
-        }
-        Ok(if drift.is_empty() { Check::Compliant } else { Check::Drift(drift) })
+        #[cfg(windows)]
+        return crate::winsvc::service_check(self, ctx);
+        #[cfg(not(windows))]
+        systemd_check(self, ctx)
     }
 
     fn apply(&self, ctx: &Ctx) -> Result<()> {
-        let run = |args: &[&str]| -> Result<()> {
-            let mut argv = vec!["systemctl"];
-            argv.extend_from_slice(args);
-            ctx.runner.run(&argv)?.check(&argv).map(drop)
-        };
-        let is_active = || systemctl(ctx, &["is-active", "--quiet", &self.name]).map(|o| o.ok());
-        match self.state {
-            Some(ServiceState::Started) if !is_active()? => run(&["start", &self.name])?,
-            Some(ServiceState::Stopped) if is_active()? => run(&["stop", &self.name])?,
-            Some(ServiceState::Restarted) => run(&["restart", &self.name])?,
-            Some(ServiceState::Reloaded) => run(&["reload", &self.name])?,
-            _ => {}
-        }
-        if let Some(want) = self.enabled {
-            let enabled = systemctl(ctx, &["is-enabled", "--quiet", &self.name])?.ok();
-            if enabled != want {
-                run(&[if want { "enable" } else { "disable" }, &self.name])?;
-            }
-        }
-        Ok(())
+        #[cfg(windows)]
+        return crate::winsvc::service_apply(self, ctx);
+        #[cfg(not(windows))]
+        systemd_apply(self, ctx)
     }
 
     /// `restarted` / `reloaded` have no observable state to verify afterwards.
     fn is_action(&self) -> bool {
         matches!(self.state, Some(ServiceState::Restarted | ServiceState::Reloaded))
+    }
+}
+
+// --- sysctl ---------------------------------------------------------------------
+
+/// Values compare with any run of blanks as one (multi-valued parameters use tabs).
+fn squeeze(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The parameter under `/proc/sys`.
+fn sysctl_live_path(spec: &SysctlSpec) -> String {
+    format!("/proc/sys/{}", spec.key.replace('.', "/"))
+}
+
+/// The file that sets it at boot.
+pub(crate) fn sysctl_persist_path(spec: &SysctlSpec) -> String {
+    format!("/etc/sysctl.d/90-delbert-{}.conf", spec.key)
+}
+
+fn sysctl_persist_content(spec: &SysctlSpec) -> String {
+    format!("# Managed by Delbert: do not edit, changes are overwritten.\n{} = {}\n", spec.key, squeeze(&spec.value))
+}
+
+/// (value differs now, boot file differs)
+fn sysctl_drift(spec: &SysctlSpec, ctx: &Ctx) -> Result<(bool, bool)> {
+    if cfg!(windows) {
+        bail!("sysctl is not supported on Windows");
+    }
+    let live = std::fs::read_to_string(ctx.path(&sysctl_live_path(spec))).with_context(|| format!("unknown kernel parameter '{}'", spec.key))?;
+    let persisted = std::fs::read_to_string(ctx.path(&sysctl_persist_path(spec))).is_ok_and(|c| c == sysctl_persist_content(spec));
+    Ok((squeeze(&live) != squeeze(&spec.value), spec.persist && !persisted))
+}
+
+/// The kernel parameter is read and written directly in `/proc/sys`: no command is run.
+impl Verb for SysctlSpec {
+    fn check(&self, ctx: &Ctx) -> Result<Check> {
+        let (now, boot) = sysctl_drift(self, ctx)?;
+        let drift: Vec<String> = [(now, "value differs"), (boot, "not set at boot")].into_iter().filter_map(|(d, what)| d.then(|| what.to_string())).collect();
+        Ok(if drift.is_empty() { Check::Compliant } else { Check::Drift(drift) })
+    }
+
+    fn apply(&self, ctx: &Ctx) -> Result<()> {
+        let (now, boot) = sysctl_drift(self, ctx)?;
+        // The boot file first: if the kernel refuses the value the resource fails, and the next
+        // cycle finds the same drift again.
+        if boot {
+            let attrs = crate::fsutil::Attrs { owner: None, group: None, mode: Some("0644") };
+            crate::fsutil::write_atomic(ctx, &ctx.path(&sysctl_persist_path(self)), sysctl_persist_content(self).as_bytes(), attrs)?;
+        }
+        if now {
+            // Not a file to replace: the kernel takes the value from a plain write.
+            std::fs::write(ctx.path(&sysctl_live_path(self)), format!("{}\n", squeeze(&self.value))).with_context(|| format!("setting {}", self.key))?;
+        }
+        Ok(())
     }
 }
 
@@ -247,8 +320,8 @@ mod tests {
             (&["systemctl", "enable"], 0, ""),
         ]));
         let spec = ServiceSpec { name: "nginx".into(), state: Some(ServiceState::Started), enabled: Some(true) };
-        assert_eq!(spec.check(&ctx).unwrap(), Check::Drift(vec!["not running".into(), "not enabled".into()]));
-        spec.apply(&ctx).unwrap();
+        assert_eq!(systemd_check(&spec, &ctx).unwrap(), Check::Drift(vec!["not running".into(), "not enabled".into()]));
+        systemd_apply(&spec, &ctx).unwrap();
         let calls = r.calls();
         assert!(calls.contains(&"systemctl start nginx".to_string()) && calls.contains(&"systemctl enable nginx".to_string()));
     }
@@ -257,8 +330,8 @@ mod tests {
     fn service_already_in_state_does_nothing() {
         let (ctx, r) = ctx_with(FakeRunner::new(vec![(&["systemctl", "is-active"], 0, ""), (&["systemctl", "is-enabled"], 0, "")]));
         let spec = ServiceSpec { name: "nginx".into(), state: Some(ServiceState::Started), enabled: Some(true) };
-        assert_eq!(spec.check(&ctx).unwrap(), Check::Compliant);
-        spec.apply(&ctx).unwrap();
+        assert_eq!(systemd_check(&spec, &ctx).unwrap(), Check::Compliant);
+        systemd_apply(&spec, &ctx).unwrap();
         assert!(!r.calls().iter().any(|c| c.starts_with("systemctl start ") || c.starts_with("systemctl enable ")));
     }
 
@@ -267,8 +340,34 @@ mod tests {
         let (ctx, r) = ctx_with(FakeRunner::new(vec![(&["systemctl", "reload"], 0, "")]));
         let spec = ServiceSpec { name: "nginx".into(), state: Some(ServiceState::Reloaded), enabled: None };
         assert!(spec.is_action());
-        assert!(matches!(spec.check(&ctx).unwrap(), Check::Drift(_)));
-        spec.apply(&ctx).unwrap();
+        assert!(matches!(systemd_check(&spec, &ctx).unwrap(), Check::Drift(_)));
+        systemd_apply(&spec, &ctx).unwrap();
         assert_eq!(r.calls(), vec!["systemctl reload nginx"]);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn sysctl_sets_the_value_now_and_at_boot() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("proc/sys/net/ipv4")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("etc/sysctl.d")).unwrap();
+        std::fs::write(tmp.path().join("proc/sys/net/ipv4/ip_forward"), "0\n").unwrap();
+        std::fs::write(tmp.path().join("proc/sys/net/ipv4/ip_local_port_range"), "32768\t60999\n").unwrap();
+        let ctx = Ctx::new(tmp.path().to_path_buf(), "artifacts".into());
+
+        let spec = SysctlSpec { key: "net.ipv4.ip_forward".into(), value: "1".into(), persist: true };
+        assert_eq!(spec.check(&ctx).unwrap(), Check::Drift(vec!["value differs".into(), "not set at boot".into()]));
+        spec.apply(&ctx).unwrap();
+        assert_eq!(spec.check(&ctx).unwrap(), Check::Compliant);
+        assert_eq!(std::fs::read_to_string(tmp.path().join("proc/sys/net/ipv4/ip_forward")).unwrap(), "1\n");
+        assert!(std::fs::read_to_string(tmp.path().join("etc/sysctl.d/90-delbert-net.ipv4.ip_forward.conf")).unwrap().ends_with("net.ipv4.ip_forward = 1\n"));
+
+        // Blanks do not matter; without `persist` no file is written.
+        let range = SysctlSpec { key: "net.ipv4.ip_local_port_range".into(), value: "32768 60999".into(), persist: false };
+        assert_eq!(range.check(&ctx).unwrap(), Check::Compliant);
+        assert!(!tmp.path().join("etc/sysctl.d/90-delbert-net.ipv4.ip_local_port_range.conf").exists());
+        // An unknown parameter is an error, not something to create.
+        let unknown = SysctlSpec { key: "net.nope".into(), value: "1".into(), persist: true };
+        assert!(unknown.check(&ctx).unwrap_err().to_string().contains("unknown kernel parameter"));
+        assert!(unknown.apply(&ctx).is_err() && !tmp.path().join("proc/sys/net/nope").exists());
     }
 }

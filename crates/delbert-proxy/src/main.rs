@@ -145,6 +145,7 @@ async fn run(a: RunArgs) -> Result<()> {
         allow,
         public_nats_url: a.public_nats_url.clone(),
         artifact_dir: a.state_dir.join("artifacts"),
+        ca_file: ca.clone(),
     });
     let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(&cert, &key).await.context("loading the proxy certificate")?;
     let handle = axum_server::Handle::<std::net::SocketAddr>::new();
@@ -174,9 +175,14 @@ async fn run(a: RunArgs) -> Result<()> {
         }
     });
     tokio::spawn(async move {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");
-        tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");
+            tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
+        }
+        #[cfg(not(unix))]
+        let _ = tokio::signal::ctrl_c().await;
         h.graceful_shutdown(Some(Duration::from_secs(10)));
     });
     tracing::info!("HTTPS for agents on {}", a.listen);
