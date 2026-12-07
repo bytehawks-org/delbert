@@ -3,6 +3,7 @@
 ## 2026-12-07
 
 ### Phase 1b
+- **Web:** Next.js 16.4.2 → 16.5.1 (seven advisories); DOMPurify overridden to 3.5.1 (Monaco's inlined copy is not affected, see web/README.md).
 - **Agent on an RPM host** (AlmaLinux 10, systemd 257, `.rpm` from nfpm): install, `package`, `service`, drift repair, upgrade, rollback, a forced release and removal ([TESTING.md](TESTING.md)). **Fixed:** `install-agent.sh` called `hostname`, which minimal RHEL-family images lack; it uses `uname -n`. On removal rpm keeps a changed `agent.env` as `agent.env.rpmsave`.
 - **Orphans:** a `block_in_file` block (with its markers) and a `mount` (unmounted, fstab line removed) that leave the policy are removed like files; `keep_if_absent_in_policy` keeps them; a busy filesystem fails the removal and is retried next cycle.
 - **SIEM export and retention:** `DELBERT_SIEM_URL` sends the audit trail, in order and from a cursor kept in the database, as RFC 5424 syslog over TLS or as NDJSON over HTTPS (bearer token, idempotency key); state at `GET /v1/audit/siem`. `DELBERT_AUDIT_RETENTION_DAYS` (at least 30) removes old events up to an exported signed anchor through the database function `audit_prune`; a checkpoint keeps the chain and every anchor verifiable (`verify` reports `pruned`), and `delbert-sign verify-anchors` accepts an export that starts after such an anchor. Migration `0031`.

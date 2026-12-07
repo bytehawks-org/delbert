@@ -18,6 +18,8 @@ The API types are generated from `openapi.json`, which the Core prints without a
 
 `/content/{source}/edit` uses [Monaco](https://github.com/microsoft/monaco-editor) (MIT). `npm run dev` and `npm run build` first copy it from `node_modules/monaco-editor/min/vs` to `public/monaco/vs` (`scripts/copy-monaco.mjs`; git-ignored), and the browser loads it from this server, never from a CDN. The standalone image already carries `public/`. See [docs/REPOSITORY.md](../docs/REPOSITORY.md) and [docs/FRONTEND.md](../docs/FRONTEND.md); the browser test is `e2e/repo-editor.spec.ts` (needs a prepared source: [docs/TESTING.md](../docs/TESTING.md)).
 
+Monaco bundles its own copy of DOMPurify (3.4.15 in 0.57.0, inlined in `min/vs`). `package.json` overrides the npm package to 3.5.1, so `npm audit` is clean, but the browser still runs the inlined copy. The advisories against 3.4.x need `IN_PLACE`, `SAFE_FOR_TEMPLATES` or the XHTML parser mode; Monaco calls it with `RETURN_DOM_FRAGMENT` only, so they do not apply. Drop the override when a Monaco release carries a fixed DOMPurify.
+
 ## Run and test against a Core
 
 The e2e compose stack starts the Core and this UI (see [docs/TESTING.md](../docs/TESTING.md)); then
