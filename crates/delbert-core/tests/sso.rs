@@ -148,7 +148,7 @@ async fn oidc_login_maps_groups_and_resists_abuse(pool: PgPool) {
     let (_, t) = admin.call("POST", "/v1/sso/providers/mock/test", None).await;
     assert_eq!(t["ok"], true, "{t}");
     let (_, public) = anon.call("GET", "/v1/auth/sso/providers", None).await;
-    assert_eq!(public, json!([{ "name": "mock", "display_name": "Mock IdP" }]));
+    assert_eq!(public, json!([{ "name": "mock", "display_name": "Mock IdP", "kind": "oidc" }]));
 
     // A login: PKCE, nonce and signature are checked by the Core; the browser gets a one-time code.
     let alice = json!({ "sub": "u-1", "preferred_username": "alice", "email": "alice@example.com", "groups": ["ops", "other"] });
