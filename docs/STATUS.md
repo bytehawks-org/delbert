@@ -78,13 +78,13 @@ Exit criteria (each is a run, not a feature), state on 2026-11-15:
 | 4 | Backup and restore drill | done on the container install |
 | 5 | Tag `v0.1.0` and check every artifact | **open**: publishing is a decision for the owner; packages and MSI are unsigned |
 
-Known and acceptable for an MVP, to say in the release notes: wire compatibility between versions is not guaranteed (agents reject verbs they do not know: upgrade agents first); no HA of the Core and NATS; packages unsigned; SAML and LDAP/AD login are post-MVP (the SIEM connector and paging were done in phase 1b, 2026-12-07) ([ROADMAP.md](ROADMAP.md)).
+Known and acceptable for an MVP, to say in the release notes: wire compatibility between versions is not guaranteed (agents reject verbs they do not know: upgrade agents first); no HA of the Core and NATS; packages unsigned; LDAP/AD login and SAML (through an OIDC broker) were done in phase 2.2, 2026-12-08 (the SIEM connector and paging were done in phase 1b, 2026-12-07) ([ROADMAP.md](ROADMAP.md)).
 
 ## Next steps
 
 0. Repository layout and the online editor are done ([REPOSITORY.md](REPOSITORY.md)); next there: files and templates per group and host, shared content from a repository, schema completion and merge requests from the editor.
 
-1. Follow [PLAN.md](PLAN.md). Phases 0 (except the tag `v0.1.0`, the owner's decision), 1 and 1b are done. Now 2.8, secrets and certificate delegation ([CERTIFICATES.md](CERTIFICATES.md)), in the order (b) inventory and `tls_watch` (done), (c) ACME HTTP-01 (done), (d) DNS-01 (done), (a) secrets v2 (done), (e) central issuance and import (done); 2.4, console CRUD for every element (done); 2.1, conflict strategies, overrides, resolution records and impact preview (done). Next 2.2 (LDAP/AD and SAML login), then web e2e in CI and the optional integrations (external key and secret providers). The UI is complete through M4 ([FRONTEND.md](FRONTEND.md)); a tenant "delete" is an archive.
+1. Follow [PLAN.md](PLAN.md). Phases 0 (except the tag `v0.1.0`, the owner's decision), 1 and 1b are done. Now 2.8, secrets and certificate delegation ([CERTIFICATES.md](CERTIFICATES.md)), in the order (b) inventory and `tls_watch` (done), (c) ACME HTTP-01 (done), (d) DNS-01 (done), (a) secrets v2 (done), (e) central issuance and import (done); 2.4, console CRUD for every element (done); 2.1, conflict strategies, overrides, resolution records and impact preview (done); 2.2, LDAP/AD login and SAML through an OIDC broker (done). Next web e2e in CI and the optional integrations (external key and secret providers). The UI is complete through M4 ([FRONTEND.md](FRONTEND.md)); a tenant "delete" is an archive.
 2. Kubernetes Operator; Windows: ACL model and `package` backend ([WINDOWS.md](WINDOWS.md) "Next steps"). (The CA is behind a trait, rcgen backend only: [API.md](API.md) `DELBERT_CA_BACKEND`.) (Per-action audit events from agents are done, also through the proxy: [API.md](API.md) "Agent audit events".)
 3. Proxy config file and live branch check of proxy renewal; SSH remotes and signed commits for content sources; Entra ID check against a real tenant.
 

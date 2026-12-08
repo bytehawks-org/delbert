@@ -264,6 +264,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/mfa", post(auth::complete_mfa))
         .route("/v1/auth/sso/providers", get(crate::sso::public_providers))
         .route("/v1/auth/sso/exchange", post(crate::sso::exchange))
+        .route("/v1/auth/ldap/{provider}/login", post(crate::sso::ldap_login))
         .route("/v1/auth/sso/{provider}/login", get(crate::sso::start))
         .route("/v1/auth/sso/{provider}/callback", get(crate::sso::callback))
         .route("/v1/sso/providers", get(crate::sso::list_providers).post(crate::sso::create_provider))

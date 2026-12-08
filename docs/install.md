@@ -34,7 +34,8 @@ How to run Delbert for real: the control plane (Core, PostgreSQL, NATS, web UI),
 | `delbert-proxy` + a NATS | optional | One per branch office whose hosts must not reach the Core ([PROXY.md](PROXY.md)) |
 | `delbert-operator` | optional | In a workload cluster: delivers configuration to namespaces ([OPERATOR.md](OPERATOR.md)) |
 | `git` | optional | Only next to the Core, for git content sources ([CONTENT.md](CONTENT.md)) |
-| OIDC provider | optional | Keycloak, Microsoft Entra ID, ... for single sign-on |
+| OIDC provider | optional | Keycloak, Microsoft Entra ID, ... for single sign-on; SAML IdPs through a Keycloak broker |
+| LDAP / Active Directory | optional | Name and password login checked by the directory (LDAPS or StartTLS) |
 
 The Core and the proxy never run commands on managed systems; only agents act, on their own host.
 
@@ -232,7 +233,8 @@ Agents of the site then enroll against the proxy's URL (`https://<proxy>:8443`).
 
 ## Optional integrations
 
-- **Single sign-on:** register the Core's callback `<public_url>/v1/auth/sso/<provider>/callback` at Keycloak/Entra ID, then create the provider in the web UI or with `POST /v1/sso/providers` ([API.md](API.md), verified with Keycloak). Set the Core's `server.ui_url` to `<UI URL>/auth/callback`.
+- **Single sign-on:** register the Core's callback `<public_url>/v1/auth/sso/<provider>/callback` at Keycloak/Entra ID, then create the provider in the web UI or with `POST /v1/sso/providers` ([API.md](API.md), verified with Keycloak). Set the Core's `server.ui_url` to `<UI URL>/auth/callback`. For a SAML IdP, put a Keycloak realm in between ([RBAC.md](RBAC.md) "SAML").
+- **LDAP / Active Directory:** in the web UI, SSO page, "Add LDAP directory" or "Add Active Directory", then "Test"; a read-only service account, and the directory's CA in `ca_pem` if it is private ([RBAC.md](RBAC.md) "Directory login"). The login page then offers the directory next to the local account.
 - **Policies from git or a directory:** content sources ([CONTENT.md](CONTENT.md), [REPOSITORY.md](REPOSITORY.md)); a local Forgejo/Gitea inside your stack works as the remote.
 - **S3 artifacts:** a Garage (or other S3) bucket and the `artifacts.s3_*` settings.
 

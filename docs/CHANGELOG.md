@@ -1,5 +1,13 @@
 # Delbert - Changelog
 
+## 2026-12-08
+
+### Phase 2.2: directory login and SAML
+- **LDAP / Active Directory login:** SSO providers take `kind: "ldap"` (migration `0039`) with the directory settings (service account with a sealed, write-only password; user and group search; attribute names; extra CA). `POST /v1/auth/ldap/{provider}/login` binds as the user over LDAPS or StartTLS (plain LDAP only in development), reads the groups as the service account and maps them like OIDC groups (provisioning by `entryUUID`/`objectGUID`, `source: "sso:<provider>"`). Filter values are escaped, empty passwords are refused, the throttle and the audit cover it, and directory users follow the local MFA policy. Pure Rust (`ldap3` with rustls).
+- **SAML through an OIDC broker:** no SAML code in Delbert; a Keycloak realm brokers the SAML IdP and is an OIDC provider of the Core (setup in RBAC.md "SAML").
+- **Console:** "Add LDAP directory" and "Add Active Directory" (nested groups) on the SSO page with every directory field; the login page offers the directories next to the local account; errors for "no role" and "directory unreachable" (EN/IT).
+- **Tests:** `tests/ldap.rs` against OpenLDAP (LDAPS, StartTLS, private CA, injection, MFA, throttle) and `tests/saml_broker.rs` against Keycloak 26.4 (signed SAML response, group to role), both with Docker and opt-in.
+
 ## 2026-12-07
 
 ### Phase 2.1: conflict resolution

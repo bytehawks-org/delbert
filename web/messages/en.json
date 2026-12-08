@@ -61,8 +61,12 @@
       "unavailable": "The Core is not reachable. Try again shortly.",
       "generic": "Something went wrong.",
       "expired": "Your session has ended. Sign in again.",
-      "sso": "Single sign-on was refused: {reason}"
-    }
+      "sso": "Single sign-on was refused: {reason}",
+      "noRole": "Your directory groups give you no role in Delbert.",
+      "directory": "The directory is not reachable. Try again shortly."
+    },
+    "account": "Account",
+    "localAccount": "Local account"
   },
   "dashboard": {
     "title": "Dashboard",
@@ -531,7 +535,7 @@
   },
   "sso": {
     "title": "Single sign-on",
-    "subtitle": "OpenID Connect providers and how their groups map to roles. Local sign-in stays available according to the Core configuration.",
+    "subtitle": "OpenID Connect providers and LDAP / Active Directory directories, and how their groups map to roles. SAML goes through an OIDC broker (docs/RBAC.md). Local sign-in stays available according to the Core configuration.",
     "denied": "Your role does not cover single sign-on settings.",
     "none": "No providers.",
     "name": "Provider",
@@ -563,7 +567,21 @@
     "addMapping": "Add mapping",
     "removeMapping": "Remove",
     "save": "Save provider",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "addLdap": "Add LDAP directory",
+    "addAd": "Add Active Directory",
+    "ldapUrl": "Directory URL (ldaps://, or ldap:// with StartTLS)",
+    "startTls": "StartTLS",
+    "bindDn": "Service account DN (empty: anonymous search)",
+    "bindPassword": "Service account password (write-only)",
+    "userBase": "User search base",
+    "userFilter": "User filter ({username} is escaped)",
+    "usernameAttr": "Login name attribute",
+    "idAttr": "Stable ID attribute",
+    "groupBase": "Group search base (empty: no groups)",
+    "groupFilter": "Group filter ({dn}, {username})",
+    "groupNameAttr": "Group name attribute",
+    "caPem": "Extra CA certificates (PEM, optional)"
   },
   "content": {
     "title": "Content sources",

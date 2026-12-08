@@ -1,4 +1,7 @@
-//! Single sign-on through OpenID Connect (authorization code flow with PKCE).
+//! Single sign-on through OpenID Connect (authorization code flow with PKCE), and the
+//! administration of directory (LDAP / Active Directory) providers, which share the group
+//! mappings and the account provisioning (`ldap.rs`, `POST /v1/auth/ldap/{provider}/login`).
+//! SAML identity providers are connected through an OIDC broker (docs/RBAC.md "SAML").
 //!
 //! The Core is the relying party. A login goes: `GET /v1/auth/sso/{provider}/login` redirects to
 //! the identity provider; its callback lands on `/v1/auth/sso/{provider}/callback`, where the code
@@ -32,6 +35,7 @@ use crate::{
     api::{ApiError, ApiResult, AppState},
     audit::{self, NewEvent},
     auth::{Authn, ClientIp, LoginResponse, hash_token, new_token, open_session, set_session_cookie},
+    ldap::{self, LdapSettings},
 };
 
 const STATE_MINUTES: i32 = 10;
@@ -58,8 +62,14 @@ pub struct ProviderBody {
     #[serde(default)]
     pub name: String,
     pub display_name: String,
-    /// Issuer URL; `<issuer>/.well-known/openid-configuration` must exist.
+    /// `oidc` (default) or `ldap`; ignored on update.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// OIDC: issuer URL; `<issuer>/.well-known/openid-configuration` must exist.
+    #[serde(default)]
     pub issuer: String,
+    /// OIDC only.
+    #[serde(default)]
     pub client_id: String,
     /// Absent on update keeps the stored secret; a public client has none.
     pub client_secret: Option<String>,
@@ -73,11 +83,18 @@ pub struct ProviderBody {
     pub enabled: Option<bool>,
     #[serde(default)]
     pub mappings: Vec<Mapping>,
+    /// LDAP only: the directory settings (the bind password is write-only).
+    #[serde(default)]
+    pub ldap: Option<LdapSettings>,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct ProviderOut {
     pub name: String,
+    /// `oidc` or `ldap`.
+    pub kind: String,
+    /// LDAP only.
+    pub ldap: Option<LdapSettings>,
     pub display_name: String,
     pub issuer: String,
     pub client_id: String,
@@ -103,9 +120,11 @@ struct ProviderRow {
     groups_claim: String,
     require_mapping: bool,
     enabled: bool,
+    kind: String,
+    ldap: Option<sqlx::types::Json<LdapSettings>>,
 }
 
-const COLUMNS: &str = "id, name, display_name, issuer, client_id, client_secret, scopes, groups_claim, require_mapping, enabled";
+const COLUMNS: &str = "id, name, display_name, issuer, client_id, client_secret, scopes, groups_claim, require_mapping, enabled, kind, ldap";
 
 fn redirect_uri(st: &AppState, name: &str) -> Option<String> {
     st.auth.public_url.as_ref().map(|u| format!("{}/v1/auth/sso/{name}/callback", u.trim_end_matches('/')))
@@ -125,7 +144,9 @@ async fn mappings_of(pool: &PgPool, provider: Uuid) -> ApiResult<Vec<Mapping>> {
 async fn provider_out(st: &AppState, r: ProviderRow) -> ApiResult<ProviderOut> {
     Ok(ProviderOut {
         mappings: mappings_of(&st.pool, r.id).await?,
-        redirect_uri: redirect_uri(st, &r.name),
+        redirect_uri: if r.kind == "oidc" { redirect_uri(st, &r.name) } else { None },
+        ldap: r.ldap.map(|j| j.0),
+        kind: r.kind,
         has_client_secret: r.client_secret.is_some(),
         name: r.name,
         display_name: r.display_name,
@@ -173,6 +194,42 @@ async fn set_mappings(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, provider: 
     Ok(())
 }
 
+/// The stored columns of a provider body, checked for its kind. An LDAP provider keeps its URL in
+/// `issuer`, the service account in `client_id` (and its password in `client_secret`), the group
+/// name attribute in `groups_claim` and the rest in `ldap` (migration `0039`).
+struct Columns {
+    issuer: String,
+    client_id: String,
+    /// `None`: unchanged on update.
+    secret: Option<String>,
+    scopes: Option<Vec<String>>,
+    groups_claim: Option<String>,
+    ldap: Option<sqlx::types::Json<LdapSettings>>,
+}
+
+fn columns(st: &AppState, kind: &str, body: &ProviderBody) -> ApiResult<Columns> {
+    let bad = |m: String| err(StatusCode::UNPROCESSABLE_ENTITY, m);
+    match kind {
+        "oidc" => {
+            check_issuer(st, &body.issuer)?;
+            if body.client_id.is_empty() {
+                return Err(bad("client_id is required".into()));
+            }
+            if body.scopes.as_ref().is_some_and(|v| !v.iter().any(|s| s == "openid")) {
+                return Err(bad("scopes must include 'openid'".into()));
+            }
+            Ok(Columns { issuer: body.issuer.trim_end_matches('/').to_owned(), client_id: body.client_id.clone(), secret: body.client_secret.clone(), scopes: body.scopes.clone(), groups_claim: body.groups_claim.clone(), ldap: None })
+        }
+        "ldap" => {
+            let mut l = body.ldap.clone().ok_or_else(|| bad("ldap settings are required".into()))?;
+            ldap::check(&l, !st.auth.cookie_secure).map_err(bad)?;
+            let secret = l.bind_password.take();
+            Ok(Columns { issuer: l.url.clone(), client_id: l.bind_dn.clone().unwrap_or_default(), secret, scopes: Some(vec![]), groups_claim: Some(l.group_name_attr.clone()), ldap: Some(sqlx::types::Json(l)) })
+        }
+        _ => Err(bad("kind must be oidc or ldap".into())),
+    }
+}
+
 #[utoipa::path(get, path = "/v1/sso/providers", tag = "sso", security(("bearer" = [])), responses((status = 200, body = Vec<ProviderOut>)))]
 pub async fn list_providers(State(st): State<AppState>, Authn(user): Authn) -> ApiResult<Json<Vec<ProviderOut>>> {
     user.require_global("sso:read")?;
@@ -196,31 +253,30 @@ pub async fn get_provider(State(st): State<AppState>, Authn(user): Authn, Path(n
 pub async fn create_provider(State(st): State<AppState>, Authn(user): Authn, Json(body): Json<ProviderBody>) -> ApiResult<(StatusCode, Json<ProviderOut>)> {
     user.require_global("sso:write")?;
     crate::api::check_token(&body.name, "provider")?;
-    check_issuer(&st, &body.issuer)?;
     let key = st.secrets_key.as_ref().ok_or_else(|| err(StatusCode::SERVICE_UNAVAILABLE, "SSO needs DELBERT_SECRETS_KEY_FILE"))?;
-    let secret = body.client_secret.as_deref().filter(|s| !s.is_empty()).map(|s| crate::secrets::seal(key, s.as_bytes())).transpose()?;
-    let scopes = body.scopes.clone().unwrap_or_else(|| vec!["openid".into(), "profile".into(), "email".into()]);
-    if !scopes.iter().any(|s| s == "openid") {
-        return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "scopes must include 'openid'"));
-    }
+    let kind = body.kind.as_deref().unwrap_or("oidc");
+    let c = columns(&st, kind, &body)?;
+    let secret = c.secret.as_deref().filter(|s| !s.is_empty()).map(|s| crate::secrets::seal(key, s.as_bytes())).transpose()?;
     let mut tx = st.pool.begin().await?;
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO sso_providers (name, display_name, issuer, client_id, client_secret, scopes, groups_claim, require_mapping, enabled) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+        "INSERT INTO sso_providers (name, display_name, issuer, client_id, client_secret, scopes, groups_claim, require_mapping, enabled, kind, ldap) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
     )
     .bind(&body.name)
     .bind(&body.display_name)
-    .bind(body.issuer.trim_end_matches('/'))
-    .bind(&body.client_id)
+    .bind(&c.issuer)
+    .bind(&c.client_id)
     .bind(secret)
-    .bind(&scopes)
-    .bind(body.groups_claim.as_deref().unwrap_or("groups"))
+    .bind(c.scopes.clone().unwrap_or_else(|| vec!["openid".into(), "profile".into(), "email".into()]))
+    .bind(c.groups_claim.as_deref().unwrap_or("groups"))
     .bind(body.require_mapping.unwrap_or(true))
     .bind(body.enabled.unwrap_or(true))
+    .bind(kind)
+    .bind(&c.ldap)
     .fetch_one(&mut *tx)
     .await?;
     set_mappings(&mut tx, id, &body.mappings).await?;
-    audit::append(&mut tx, &NewEvent { tenant_id: None, actor: &user.username, action: "sso.create", target: Some(&body.name), outcome: "ok", details: json!({ "issuer": body.issuer, "mappings": body.mappings.len() }) }).await?;
+    audit::append(&mut tx, &NewEvent { tenant_id: None, actor: &user.username, action: "sso.create", target: Some(&body.name), outcome: "ok", details: json!({ "kind": kind, "issuer": c.issuer, "mappings": body.mappings.len() }) }).await?;
     tx.commit().await?;
     let r: ProviderRow = sqlx::query_as(&format!("SELECT {COLUMNS} FROM sso_providers WHERE id = $1")).bind(id).fetch_one(&st.pool).await?;
     Ok((StatusCode::CREATED, Json(provider_out(&st, r).await?)))
@@ -230,22 +286,20 @@ pub async fn create_provider(State(st): State<AppState>, Authn(user): Authn, Jso
     responses((status = 204), (status = 404), (status = 422)))]
 pub async fn update_provider(State(st): State<AppState>, Authn(user): Authn, Path(name): Path<String>, Json(body): Json<ProviderBody>) -> ApiResult<StatusCode> {
     user.require_global("sso:write")?;
-    check_issuer(&st, &body.issuer)?;
     let key = st.secrets_key.as_ref().ok_or_else(|| err(StatusCode::SERVICE_UNAVAILABLE, "SSO needs DELBERT_SECRETS_KEY_FILE"))?;
     let mut tx = st.pool.begin().await?;
-    let id: Uuid = sqlx::query_scalar("SELECT id FROM sso_providers WHERE name = $1 FOR UPDATE").bind(&name).fetch_optional(&mut *tx).await?.ok_or_else(|| err(StatusCode::NOT_FOUND, "provider not found"))?;
-    sqlx::query("UPDATE sso_providers SET display_name = $2, issuer = $3, client_id = $4 WHERE id = $1").bind(id).bind(&body.display_name).bind(body.issuer.trim_end_matches('/')).bind(&body.client_id).execute(&mut *tx).await?;
-    if let Some(secret) = body.client_secret.as_deref() {
+    let row: Option<(Uuid, String)> = sqlx::query_as("SELECT id, kind FROM sso_providers WHERE name = $1 FOR UPDATE").bind(&name).fetch_optional(&mut *tx).await?;
+    let (id, kind) = row.ok_or_else(|| err(StatusCode::NOT_FOUND, "provider not found"))?;
+    let c = columns(&st, &kind, &body)?;
+    sqlx::query("UPDATE sso_providers SET display_name = $2, issuer = $3, client_id = $4, ldap = $5 WHERE id = $1").bind(id).bind(&body.display_name).bind(&c.issuer).bind(&c.client_id).bind(&c.ldap).execute(&mut *tx).await?;
+    if let Some(secret) = c.secret.as_deref() {
         let sealed = (!secret.is_empty()).then(|| crate::secrets::seal(key, secret.as_bytes())).transpose()?;
         sqlx::query("UPDATE sso_providers SET client_secret = $2 WHERE id = $1").bind(id).bind(sealed).execute(&mut *tx).await?;
     }
-    if let Some(v) = &body.scopes {
-        if !v.iter().any(|s| s == "openid") {
-            return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "scopes must include 'openid'"));
-        }
+    if let Some(v) = &c.scopes {
         sqlx::query("UPDATE sso_providers SET scopes = $2 WHERE id = $1").bind(id).bind(v).execute(&mut *tx).await?;
     }
-    if let Some(v) = &body.groups_claim {
+    if let Some(v) = &c.groups_claim {
         sqlx::query("UPDATE sso_providers SET groups_claim = $2 WHERE id = $1").bind(id).bind(v).execute(&mut *tx).await?;
     }
     if let Some(v) = body.require_mapping {
@@ -285,6 +339,13 @@ pub struct TestResult {
 pub async fn test_provider(State(st): State<AppState>, Authn(user): Authn, Path(name): Path<String>) -> ApiResult<Json<TestResult>> {
     user.require_global("sso:write")?;
     let p = load_provider(&st, &name, false).await?;
+    if let Some(settings) = &p.ldap {
+        let service = service_password(&st, &p)?;
+        return Ok(Json(match ldap::probe(&settings.0, service.as_deref()).await {
+            Ok(()) => TestResult { ok: true, detail: "connected, bound and read the user base".into() },
+            Err(e) => TestResult { ok: false, detail: e },
+        }));
+    }
     Ok(Json(match client_for(&st, &p).await {
         Ok(_) => TestResult { ok: true, detail: "discovery and keys fetched".into() },
         Err(e) => TestResult { ok: false, detail: e.1 },
@@ -297,17 +358,33 @@ pub async fn test_provider(State(st): State<AppState>, Authn(user): Authn, Path(
 pub struct PublicProvider {
     pub name: String,
     pub display_name: String,
+    /// `oidc`: a redirect (`/v1/auth/sso/{name}/login`); `ldap`: a name and password form
+    /// (`POST /v1/auth/ldap/{name}/login`).
+    pub kind: String,
 }
 
 #[utoipa::path(get, path = "/v1/auth/sso/providers", tag = "auth", responses((status = 200, body = Vec<PublicProvider>)))]
 pub async fn public_providers(State(st): State<AppState>) -> ApiResult<Json<Vec<PublicProvider>>> {
-    let rows: Vec<(String, String)> = sqlx::query_as("SELECT name, display_name FROM sso_providers WHERE enabled ORDER BY display_name").fetch_all(&st.pool).await?;
-    Ok(Json(rows.into_iter().map(|(name, display_name)| PublicProvider { name, display_name }).collect()))
+    let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT name, display_name, kind FROM sso_providers WHERE enabled ORDER BY display_name").fetch_all(&st.pool).await?;
+    Ok(Json(rows.into_iter().map(|(name, display_name, kind)| PublicProvider { name, display_name, kind }).collect()))
 }
 
 async fn load_provider(st: &AppState, name: &str, must_be_enabled: bool) -> ApiResult<ProviderRow> {
     let r: Option<ProviderRow> = sqlx::query_as(&format!("SELECT {COLUMNS} FROM sso_providers WHERE name = $1")).bind(name).fetch_optional(&st.pool).await?;
     r.filter(|p| p.enabled || !must_be_enabled).ok_or_else(|| err(StatusCode::NOT_FOUND, "provider not found"))
+}
+
+async fn oidc_provider(st: &AppState, name: &str) -> ApiResult<ProviderRow> {
+    load_provider(st, name, true).await.ok().filter(|p| p.kind == "oidc").ok_or_else(|| err(StatusCode::NOT_FOUND, "provider not found"))
+}
+
+/// The LDAP service account's password, unsealed.
+fn service_password(st: &AppState, p: &ProviderRow) -> ApiResult<Option<String>> {
+    match (&p.client_secret, &st.secrets_key) {
+        (Some(sealed), Some(key)) => Ok(Some(String::from_utf8_lossy(&crate::secrets::open(key, sealed)?).into_owned())),
+        (Some(_), None) => Err(err(StatusCode::SERVICE_UNAVAILABLE, "SSO needs DELBERT_SECRETS_KEY_FILE")),
+        _ => Ok(None),
+    }
 }
 
 fn http_client() -> Result<oidc_reqwest::Client, ApiError> {
@@ -330,7 +407,7 @@ async fn client_for(st: &AppState, p: &ProviderRow) -> Result<CoreClient<openidc
 #[utoipa::path(get, path = "/v1/auth/sso/{provider}/login", tag = "auth", params(("provider" = String, Path)),
     responses((status = 303, description = "Redirect to the identity provider"), (status = 404)))]
 pub async fn start(State(st): State<AppState>, Path(provider): Path<String>) -> ApiResult<Redirect> {
-    let p = load_provider(&st, &provider, true).await?;
+    let p = oidc_provider(&st, &provider).await?;
     let client = client_for(&st, &p).await?;
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
     let mut req = client.authorize_url(AuthenticationFlow::<CoreResponseType>::AuthorizationCode, CsrfToken::new_random, Nonce::new_random).set_pkce_challenge(challenge);
@@ -383,7 +460,7 @@ pub async fn callback(State(st): State<AppState>, ClientIp(ip): ClientIp, Path(p
     let (Some(code), Some(state)) = (q.code, q.state) else { return Ok(refuse(&st, "invalid callback")) };
 
     // The state is single use and bound to this provider.
-    let p = load_provider(&st, &provider, true).await?;
+    let p = oidc_provider(&st, &provider).await?;
     let stored: Option<(String, String)> = sqlx::query_as(
         "DELETE FROM sso_states WHERE state_hash = $1 AND provider_id = $2 AND created_at > now() - make_interval(mins => $3) RETURNING nonce, pkce_verifier",
     )
@@ -514,6 +591,70 @@ async fn provision(st: &AppState, p: &ProviderRow, id: &Identity) -> Result<Uuid
     }
     tx.commit().await?;
     Ok(user_id)
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct DirectoryLogin {
+    pub username: String,
+    pub password: String,
+    /// Also set the session cookie and return a CSRF token.
+    #[serde(default)]
+    pub cookie: bool,
+}
+
+#[utoipa::path(post, path = "/v1/auth/ldap/{provider}/login", tag = "auth", params(("provider" = String, Path)), request_body = DirectoryLogin,
+    description = "Log in with a directory (LDAP / Active Directory) account. Like `POST /v1/auth/login`: with MFA enrolled the session waits for the second factor (`mfa_required`).",
+    responses((status = 200, body = LoginResponse), (status = 401, description = "Invalid credentials"), (status = 403, description = "No mapped group, or the account is disabled"),
+        (status = 404), (status = 409, description = "A local account has this name"), (status = 429), (status = 502, description = "The directory is not reachable or misconfigured")))]
+pub async fn ldap_login(State(st): State<AppState>, ClientIp(ip): ClientIp, headers: HeaderMap, Path(provider): Path<String>, Json(body): Json<DirectoryLogin>) -> ApiResult<Response> {
+    use crate::auth::{password_session, record_attempt, throttled, too_many};
+    let key = format!("ldap:{provider}:{}", body.username.chars().take(256).collect::<String>());
+    let audit_login = |outcome: &'static str, details: Value| {
+        let (st, actor) = (st.clone(), key.clone());
+        async move {
+            let mut tx = st.pool.begin().await?;
+            audit::append(&mut tx, &NewEvent { tenant_id: None, actor: &actor, action: "auth.login", target: None, outcome, details }).await?;
+            tx.commit().await?;
+            Ok::<_, ApiError>(())
+        }
+    };
+    if throttled(&st.pool, &key, &ip).await? {
+        audit_login("throttled", json!({ "ip": ip })).await?;
+        return Err(too_many());
+    }
+    let p = load_provider(&st, &provider, true).await.ok().filter(|p| p.kind == "ldap").ok_or_else(|| err(StatusCode::NOT_FOUND, "provider not found"))?;
+    let settings = p.ldap.as_ref().map(|j| j.0.clone()).ok_or_else(|| err(StatusCode::INTERNAL_SERVER_ERROR, "LDAP settings missing"))?;
+    let service = service_password(&st, &p)?;
+    let found = match ldap::login(&settings, service.as_deref(), &body.username, &body.password).await {
+        Ok(f) => f,
+        Err(ldap::Failure::Denied) => {
+            record_attempt(&st.pool, &key, &ip, false).await?;
+            audit_login("denied", json!({ "ip": ip })).await?;
+            return Err(err(StatusCode::UNAUTHORIZED, "invalid credentials"));
+        }
+        Err(ldap::Failure::Directory(e)) => {
+            tracing::warn!("LDAP login via {provider} failed: {e}");
+            audit_login("failed", json!({ "ip": ip, "reason": e })).await?;
+            return Err(err(StatusCode::BAD_GATEWAY, "the directory is not available"));
+        }
+    };
+    let identity = Identity { subject: found.subject, username: found.username, groups: found.groups };
+    let user_id = match provision(&st, &p, &identity).await {
+        Ok(u) => u,
+        Err(e) => {
+            record_attempt(&st.pool, &key, &ip, false).await?;
+            audit_login("denied", json!({ "ip": ip, "reason": e.1 })).await?;
+            return Err(e);
+        }
+    };
+    let (username, mfa): (String, bool) = sqlx::query_as("SELECT username, totp_enabled FROM users WHERE id = $1").bind(user_id).fetch_one(&st.pool).await?;
+    // With MFA the attempt counts as successful only after the second factor (as for local logins).
+    if !mfa {
+        record_attempt(&st.pool, &key, &ip, true).await?;
+    }
+    let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(|v| v.chars().take(200).collect::<String>());
+    let tx = st.pool.begin().await?;
+    password_session(&st, tx, user_id, mfa, &username, &ip, ua, body.cookie, json!({ "ip": ip, "cookie": body.cookie, "ldap": p.name, "groups": identity.groups.len() })).await
 }
 
 #[derive(Deserialize, ToSchema)]

@@ -59,7 +59,7 @@ The owner decided to close every open item of size S or M of the 2026-12-07 asse
 | # | Requirement | Missing | Size |
 |---|-------------|---------|------|
 | 2.1 | Conflicts: configurable strategy chain, per-resource/policy overrides, auditable resolution records | **Done 2026-12-07:** `specificity`, tenant chain, policy and resource settings, resolution records (CRUD, four-eyes, expiry, audit), impact preview in the dry run and the editor. Not done: `merge` (no verb declares it), dynamic groups for `specificity` | L |
-| 2.2 | Active Directory/LDAP login; SAML | both (OIDC is done; Entra ID never checked against a real tenant) | L |
+| 2.2 | Active Directory/LDAP login; SAML | **Done 2026-12-08:** LDAP/AD login (pure Rust `ldap3`, LDAPS/StartTLS, AD preset with nested groups, console form and login page), SAML through an OIDC broker (decided: no SAML code in Delbert), both tested against real servers (OpenLDAP, Keycloak). Still open: a check against a real Active Directory (Samba AD can stand in); Entra ID against a real tenant | L |
 | 2.3 | NIS2 audit: SIEM export | connector (syslog/HTTP), signed anchors for the chain, retention (NDJSON export exists) | M |
 | 2.4 | Every element has an administrative control with CRUD | **Done 2026-12-07:** console for deliveries, facts, an agent's events, inconsistent agents (force release), the provenance of SSO assignments, a keys and PKI page, snippets for the implemented verbs; artifact delete (retirement) and policy deactivation in API and console. Still open: forms per verb (snippets cover them), `deliveries:*` permission | L |
 | 2.5 | Separation of duties | four-eyes approval for shared artifacts and variables; approval diff and impact preview; service accounts | M |
@@ -101,4 +101,4 @@ External key and secret providers (OpenBao/Vault, PKCS#11, cloud KMS), Quadlet u
 | A development session with Docker (like the ones so far) | 0.2, all of phase 1, 2.1, 2.3 to 2.5, 2.7, 4.3 (tests), 4.5 |
 | Needs the CI logs | 0.1, 3.1 preparation, 3.6 |
 | Needs real machines or a cluster | 0.3, 0.4, 3.1, 4.1, 4.2 |
-| Needs external systems | 2.2 (an AD/LDAP and a SAML IdP; Keycloak and Samba in containers can stand in), Entra ID tenant |
+| Needs external systems | a real Active Directory for 2.2 (Samba AD can stand in), Entra ID tenant |

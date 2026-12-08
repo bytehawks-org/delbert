@@ -200,7 +200,7 @@ async fn authenticate(parts: &Parts, st: &AppState, need: Need) -> Result<Curren
         return if need == Need::Full { authenticate_token(st, &hash).await } else { Err(ApiError(StatusCode::FORBIDDEN, "API tokens cannot be used here".into())) };
     }
     let row: Option<(Uuid, String, Uuid, bool, Option<Vec<u8>>, bool, bool)> = sqlx::query_as(
-        "SELECT u.id, u.username, s.id, s.mfa_ok, s.csrf_hash, u.totp_enabled, u.sso_provider_id IS NOT NULL FROM sessions s JOIN users u ON u.id = s.user_id \
+        "SELECT u.id, u.username, s.id, s.mfa_ok, s.csrf_hash, u.totp_enabled, EXISTS (SELECT 1 FROM sso_providers p WHERE p.id = u.sso_provider_id AND p.kind = 'oidc') FROM sessions s JOIN users u ON u.id = s.user_id \
          WHERE s.token_hash = $1 AND s.expires_at > now() AND s.last_seen > now() - make_interval(mins => $2) AND u.active",
     )
     .bind(&hash)
@@ -225,7 +225,8 @@ async fn authenticate(parts: &Parts, st: &AppState, need: Need) -> Result<Curren
     let (global, scoped) = load_permissions(&st.pool, id).await?;
     let user = CurrentUser { id, username, global, scoped, session_id, via_token: false, mfa_enrolled: totp_enabled, token_hash: hash };
 
-    // Single-sign-on users authenticate (and do MFA) at their identity provider.
+    // OpenID Connect users authenticate (and do MFA) at their identity provider; directory (LDAP)
+    // users give only a password there, so the Core's policy applies to them like to local ones.
     let must_have_mfa = !is_sso && match st.auth.mfa {
         MfaPolicy::Optional => false,
         MfaPolicy::Admins => !user.global.is_empty(),
@@ -449,7 +450,7 @@ const MAX_PER_USER: i64 = 20;
 /// Is this login blocked by the throttle? Counting per (user, address) keeps a stranger from
 /// locking the real user out; the per-address and per-user ceilings still stop spraying and
 /// slow distributed guessing.
-async fn throttled(pool: &PgPool, username: &str, ip: &str) -> ApiResult<bool> {
+pub(crate) async fn throttled(pool: &PgPool, username: &str, ip: &str) -> ApiResult<bool> {
     let (pair, by_ip, by_user): (i64, i64, i64) = sqlx::query_as(
         "SELECT COUNT(*) FILTER (WHERE username = $1 AND ip = $2), COUNT(*) FILTER (WHERE ip = $2), COUNT(*) FILTER (WHERE username = $1) \
          FROM login_attempts WHERE NOT success AND at > now() - make_interval(mins => $3) AND (username = $1 OR ip = $2)",
@@ -462,7 +463,7 @@ async fn throttled(pool: &PgPool, username: &str, ip: &str) -> ApiResult<bool> {
     Ok(pair >= MAX_PER_PAIR || by_ip >= MAX_PER_IP || by_user >= MAX_PER_USER)
 }
 
-async fn record_attempt(pool: &PgPool, username: &str, ip: &str, success: bool) -> ApiResult<()> {
+pub(crate) async fn record_attempt(pool: &PgPool, username: &str, ip: &str, success: bool) -> ApiResult<()> {
     sqlx::query("INSERT INTO login_attempts (username, ip, success) VALUES ($1, $2, $3)").bind(username).bind(ip).bind(success).execute(pool).await?;
     if success {
         sqlx::query("DELETE FROM login_attempts WHERE username = $1 AND ip = $2").bind(username).bind(ip).execute(pool).await?;
@@ -471,7 +472,7 @@ async fn record_attempt(pool: &PgPool, username: &str, ip: &str, success: bool) 
     Ok(())
 }
 
-fn too_many() -> ApiError {
+pub(crate) fn too_many() -> ApiError {
     ApiError(StatusCode::TOO_MANY_REQUESTS, format!("too many failed attempts: try again in {WINDOW_MINUTES} minutes"))
 }
 
@@ -529,9 +530,26 @@ pub async fn login(State(st): State<AppState>, ClientIp(ip): ClientIp, headers: 
         record_attempt(&st.pool, &body.username, &ip, true).await?;
     }
 
-    let token = random_token();
-    let csrf = body.cookie.then(random_token);
     let user_agent = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(|v| v.chars().take(200).collect::<String>());
+    password_session(&st, tx, user_id, mfa, &body.username, &ip, user_agent, body.cookie, json!({ "ip": ip, "cookie": body.cookie })).await
+}
+
+/// Open a session after a password check (local or directory): a full one, or with `mfa` a short
+/// pending one that only the second factor can complete. Audits `auth.login` in `tx`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn password_session(
+    st: &AppState,
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+    mfa: bool,
+    actor: &str,
+    ip: &str,
+    user_agent: Option<String>,
+    cookie: bool,
+    details: serde_json::Value,
+) -> ApiResult<axum::response::Response> {
+    let token = random_token();
+    let csrf = cookie.then(random_token);
     let expires_at: i64 = sqlx::query_scalar(
         "INSERT INTO sessions (token_hash, user_id, expires_at, csrf_hash, mfa_ok, ip, user_agent) \
          VALUES ($1, $2, now() + CASE WHEN $4 THEN make_interval(mins => $6) ELSE make_interval(hours => $5) END, $3, NOT $4, $7, $8) \
@@ -543,19 +561,19 @@ pub async fn login(State(st): State<AppState>, ClientIp(ip): ClientIp, headers: 
     .bind(mfa)
     .bind(SESSION_HOURS as i32)
     .bind(PENDING_MINUTES)
-    .bind(&ip)
+    .bind(ip)
     .bind(user_agent)
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query("DELETE FROM sessions WHERE expires_at < now() OR last_seen < now() - make_interval(mins => $1)").bind(IDLE_MINUTES).execute(&mut *tx).await?;
-    audit::append(&mut tx, &NewEvent { tenant_id: None, actor: &body.username, action: "auth.login", target: None, outcome: if mfa { "mfa-pending" } else { "ok" }, details: json!({ "ip": ip, "cookie": body.cookie }) }).await?;
+    audit::append(&mut tx, &NewEvent { tenant_id: None, actor, action: "auth.login", target: None, outcome: if mfa { "mfa-pending" } else { "ok" }, details }).await?;
     tx.commit().await?;
 
     // The cookie lives as long as a full session; the short pending lifetime is enforced server-side.
     let max_age = SESSION_HOURS * 3600;
     let mut resp = Json(LoginResponse { token: token.clone(), expires_at, mfa_required: mfa, csrf_token: csrf }).into_response();
-    if body.cookie {
-        resp.headers_mut().insert(header::SET_COOKIE, cookie_header(&st, &token, max_age));
+    if cookie {
+        resp.headers_mut().insert(header::SET_COOKIE, cookie_header(st, &token, max_age));
     }
     Ok(resp)
 }

@@ -167,6 +167,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/ldap/{provider}/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Log in with a directory (LDAP / Active Directory) account. Like `POST /v1/auth/login`: with MFA enrolled the session waits for the second factor (`mfa_required`). */
+        post: operations["ldap_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/login": {
         parameters: {
             query?: never;
@@ -2363,6 +2380,12 @@ export interface components {
             updated_at: number;
             updated_by: string;
         };
+        DirectoryLogin: {
+            /** @description Also set the session cookie and return a CSRF token. */
+            cookie?: boolean;
+            password: string;
+            username: string;
+        };
         EnrollRequest: {
             agent_name: string;
             /** @description PEM CSR made by the agent with a locally generated Ed25519 key. */
@@ -2530,6 +2553,30 @@ export interface components {
             known_by: number;
             /** @description Agents that have not (yet), up to 50, as `tenant/agent`. */
             missing: string[];
+        };
+        /** @description Directory settings of an LDAP provider. */
+        LdapSettings: {
+            /** @description Service account used to find users; absent: anonymous search. */
+            bind_dn?: string | null;
+            /** @description Extra CA certificates (PEM) for the directory's TLS certificate, besides the system ones. */
+            ca_pem?: string | null;
+            /** @description Where groups live; absent: the user has no groups. */
+            group_base?: string | null;
+            /** @description `{dn}` is replaced by the user's escaped DN, `{username}` by the escaped login name. */
+            group_filter?: string;
+            /** @description The group name the mappings use (`cn`). */
+            group_name_attr?: string;
+            /** @description Stable identity of the entry (`entryUUID`; `objectGUID` on Active Directory). */
+            id_attr?: string;
+            start_tls?: boolean;
+            /** @description `ldaps://host[:636]` or `ldap://host[:389]` (then `start_tls` is required outside development). */
+            url: string;
+            /** @description Where users live (searched with subtree scope). */
+            user_base: string;
+            /** @description `{username}` is replaced by the escaped login name. */
+            user_filter?: string;
+            /** @description The login name the account gets (`uid`, `sAMAccountName`). */
+            username_attr?: string;
         };
         LoginRequest: {
             /** @description Also set the session as an `HttpOnly` cookie and return a CSRF token (for browsers). */
@@ -2743,14 +2790,18 @@ export interface components {
             templates: components["schemas"]["Rendered"][];
         };
         ProviderBody: {
-            client_id: string;
+            /** @description OIDC only. */
+            client_id?: string;
             /** @description Absent on update keeps the stored secret; a public client has none. */
             client_secret?: string | null;
             display_name: string;
             enabled?: boolean | null;
             groups_claim?: string | null;
-            /** @description Issuer URL; `<issuer>/.well-known/openid-configuration` must exist. */
-            issuer: string;
+            /** @description OIDC: issuer URL; `<issuer>/.well-known/openid-configuration` must exist. */
+            issuer?: string;
+            /** @description `oidc` (default) or `ldap`; ignored on update. */
+            kind?: string | null;
+            ldap?: null | components["schemas"]["LdapSettings"];
             mappings?: components["schemas"]["Mapping"][];
             /** @description Slug used in URLs; ignored on update. */
             name?: string;
@@ -2764,6 +2815,9 @@ export interface components {
             groups_claim: string;
             has_client_secret: boolean;
             issuer: string;
+            /** @description `oidc` or `ldap`. */
+            kind: string;
+            ldap?: null | components["schemas"]["LdapSettings"];
             mappings: components["schemas"]["Mapping"][];
             name: string;
             /** @description Register this redirect URI at the identity provider. */
@@ -2810,6 +2864,11 @@ export interface components {
         };
         PublicProvider: {
             display_name: string;
+            /**
+             * @description `oidc`: a redirect (`/v1/auth/sso/{name}/login`); `ldap`: a name and password form
+             *     (`POST /v1/auth/ldap/{name}/login`).
+             */
+            kind: string;
             name: string;
         };
         RecoveryCodes: {
@@ -3607,6 +3666,71 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Verification"];
                 };
+            };
+        };
+    };
+    ldap_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryLogin"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No mapped group, or the account is disabled */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A local account has this name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The directory is not reachable or misconfigured */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

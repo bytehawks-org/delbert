@@ -61,8 +61,12 @@
       "unavailable": "Il Core non è raggiungibile. Riprova tra poco.",
       "generic": "Qualcosa è andato storto.",
       "expired": "La sessione è terminata. Accedi di nuovo.",
-      "sso": "Accesso singolo rifiutato: {reason}"
-    }
+      "sso": "Accesso singolo rifiutato: {reason}",
+      "noRole": "I tuoi gruppi della directory non ti danno alcun ruolo in Delbert.",
+      "directory": "La directory non è raggiungibile. Riprova tra poco."
+    },
+    "account": "Account",
+    "localAccount": "Account locale"
   },
   "dashboard": {
     "title": "Cruscotto",
@@ -531,7 +535,7 @@
   },
   "sso": {
     "title": "Single sign-on",
-    "subtitle": "Provider OpenID Connect e come i loro gruppi si associano ai ruoli. Il login locale resta disponibile secondo la configurazione del Core.",
+    "subtitle": "Provider OpenID Connect e directory LDAP / Active Directory, e come i loro gruppi diventano ruoli. SAML passa da un broker OIDC (docs/RBAC.md). L’accesso locale resta disponibile secondo la configurazione del Core.",
     "denied": "Il tuo ruolo non copre le impostazioni di single sign-on.",
     "none": "Nessun provider.",
     "name": "Provider",
@@ -563,7 +567,21 @@
     "addMapping": "Aggiungi associazione",
     "removeMapping": "Rimuovi",
     "save": "Salva provider",
-    "cancel": "Annulla"
+    "cancel": "Annulla",
+    "addLdap": "Aggiungi directory LDAP",
+    "addAd": "Aggiungi Active Directory",
+    "ldapUrl": "URL della directory (ldaps://, oppure ldap:// con StartTLS)",
+    "startTls": "StartTLS",
+    "bindDn": "DN dell’account di servizio (vuoto: ricerca anonima)",
+    "bindPassword": "Password dell’account di servizio (solo scrittura)",
+    "userBase": "Base di ricerca utenti",
+    "userFilter": "Filtro utenti ({username} viene fatto escape)",
+    "usernameAttr": "Attributo del nome di accesso",
+    "idAttr": "Attributo ID stabile",
+    "groupBase": "Base di ricerca gruppi (vuoto: nessun gruppo)",
+    "groupFilter": "Filtro gruppi ({dn}, {username})",
+    "groupNameAttr": "Attributo del nome gruppo",
+    "caPem": "Certificati CA aggiuntivi (PEM, opzionale)"
   },
   "content": {
     "title": "Sorgenti di contenuto",

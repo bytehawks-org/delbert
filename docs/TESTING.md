@@ -13,6 +13,8 @@ podman run --rm --network delbert_default \
 - Unit tests: policy model, JCS, JWS, engine and verbs (file, copy, template, line_in_file, package and service with a fake command runner), compiler and conflicts.
 - Integration tests (need PostgreSQL; `sqlx::test` creates a database per test): API, authentication, RBAC, audit chain, least-privilege DB role.
 - NATS test (needs `NATS_URL`, skipped otherwise): notification, signed policy pull, reports.
+- Directory login (`tests/ldap.rs`, needs Docker and `DELBERT_TEST_LDAP_IMAGE=osixia/openldap:1.5.0`): LDAPS and StartTLS with a private CA, group mapping, refusals (wrong or empty password, filter injection, no group), unknown CA, MFA policy, throttle.
+- SAML through Keycloak (`tests/saml_broker.rs`, needs Docker and `DELBERT_TEST_KEYCLOAK_IMAGE=keycloak/keycloak:26.4`): a SAML IdP realm signs for a broker realm that is an OIDC provider of the Core; a scripted browser goes through the SAML login and a SAML group becomes a Delbert role.
 
 ## The repository editor (browser)
 

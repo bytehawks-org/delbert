@@ -35,5 +35,6 @@ pub mod compile;
 pub mod enroll;
 pub mod facts;
 pub mod remediation;
+pub mod ldap;
 pub mod resolutions;
 pub mod replay;

@@ -545,6 +545,65 @@
         ]
       }
     },
+    "/v1/auth/ldap/{provider}/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "description": "Log in with a directory (LDAP / Active Directory) account. Like `POST /v1/auth/login`: with MFA enrolled the session waits for the second factor (`mfa_required`).",
+        "operationId": "ldap_login",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryLogin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credentials"
+          },
+          "403": {
+            "description": "No mapped group, or the account is disabled"
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "A local account has this name"
+          },
+          "429": {
+            "description": ""
+          },
+          "502": {
+            "description": "The directory is not reachable or misconfigured"
+          }
+        }
+      }
+    },
     "/v1/auth/login": {
       "post": {
         "tags": [
@@ -8049,6 +8108,25 @@
           }
         }
       },
+      "DirectoryLogin": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "cookie": {
+            "type": "boolean",
+            "description": "Also set the session cookie and return a CSRF token."
+          },
+          "password": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
       "EnrollRequest": {
         "type": "object",
         "required": [
@@ -8536,6 +8614,68 @@
               "type": "string"
             },
             "description": "Agents that have not (yet), up to 50, as `tenant/agent`."
+          }
+        }
+      },
+      "LdapSettings": {
+        "type": "object",
+        "description": "Directory settings of an LDAP provider.",
+        "required": [
+          "url",
+          "user_base"
+        ],
+        "properties": {
+          "bind_dn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Service account used to find users; absent: anonymous search."
+          },
+          "ca_pem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Extra CA certificates (PEM) for the directory's TLS certificate, besides the system ones."
+          },
+          "group_base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where groups live; absent: the user has no groups."
+          },
+          "group_filter": {
+            "type": "string",
+            "description": "`{dn}` is replaced by the user's escaped DN, `{username}` by the escaped login name."
+          },
+          "group_name_attr": {
+            "type": "string",
+            "description": "The group name the mappings use (`cn`)."
+          },
+          "id_attr": {
+            "type": "string",
+            "description": "Stable identity of the entry (`entryUUID`; `objectGUID` on Active Directory)."
+          },
+          "start_tls": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string",
+            "description": "`ldaps://host[:636]` or `ldap://host[:389]` (then `start_tls` is required outside development)."
+          },
+          "user_base": {
+            "type": "string",
+            "description": "Where users live (searched with subtree scope)."
+          },
+          "user_filter": {
+            "type": "string",
+            "description": "`{username}` is replaced by the escaped login name."
+          },
+          "username_attr": {
+            "type": "string",
+            "description": "The login name the account gets (`uid`, `sAMAccountName`)."
           }
         }
       },
@@ -9136,13 +9276,12 @@
       "ProviderBody": {
         "type": "object",
         "required": [
-          "display_name",
-          "issuer",
-          "client_id"
+          "display_name"
         ],
         "properties": {
           "client_id": {
-            "type": "string"
+            "type": "string",
+            "description": "OIDC only."
           },
           "client_secret": {
             "type": [
@@ -9168,7 +9307,25 @@
           },
           "issuer": {
             "type": "string",
-            "description": "Issuer URL; `<issuer>/.well-known/openid-configuration` must exist."
+            "description": "OIDC: issuer URL; `<issuer>/.well-known/openid-configuration` must exist."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`oidc` (default) or `ldap`; ignored on update."
+          },
+          "ldap": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LdapSettings",
+                "description": "LDAP only: the directory settings (the bind password is write-only)."
+              }
+            ]
           },
           "mappings": {
             "type": "array",
@@ -9201,6 +9358,7 @@
         "type": "object",
         "required": [
           "name",
+          "kind",
           "display_name",
           "issuer",
           "client_id",
@@ -9229,6 +9387,21 @@
           },
           "issuer": {
             "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`oidc` or `ldap`."
+          },
+          "ldap": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LdapSettings",
+                "description": "LDAP only."
+              }
+            ]
           },
           "mappings": {
             "type": "array",
@@ -9388,11 +9561,16 @@
         "type": "object",
         "required": [
           "name",
-          "display_name"
+          "display_name",
+          "kind"
         ],
         "properties": {
           "display_name": {
             "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`oidc`: a redirect (`/v1/auth/sso/{name}/login`); `ldap`: a name and password form\n(`POST /v1/auth/ldap/{name}/login`)."
           },
           "name": {
             "type": "string"

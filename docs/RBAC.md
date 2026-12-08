@@ -138,9 +138,68 @@ Implemented (migration `0030`). A user created with `POST /v1/users {username, s
 | MFA | TOTP (RFC 6238) with hashed recovery codes; can be **required** per platform, per role or per tenant; mandatory for roles with global write permissions. WebAuthn later. |
 | Login throttling | Counters per username and per IP with exponential delay and temporary lock, stored in the database; optional Turnstile/reCAPTCHA verification after the first failures (`CLAUDE.md`). Failures are audited without revealing whether the user exists. |
 | Password policy | minimum length 12 (today), breached-password check optional, change on first login for bootstrap users. |
-| SSO | OIDC (authorization code + PKCE) first; claims or groups map to *(role, scope)* assignments; LDAP/AD bind after that. Local users can be disabled when SSO is on, except one break-glass account. |
+| SSO | OIDC (authorization code + PKCE); LDAP / Active Directory bind (see "Directory login"); SAML through an OIDC broker (see "SAML"). Claims or groups map to *(role, scope)* assignments. Local users can be disabled when SSO is on, except one break-glass account. |
 | API tokens | table `api_tokens`: hashed, owner, optional tenant scope, **subset** of the owner's permissions, expiry (required), last-used, revocable; shown once. Service accounts are users of `kind = service` without password or interactive login (implemented, see "Service accounts"). |
 | Sessions | listable and revocable by the user and by administrators; password change or deactivation revokes all (already true). |
+
+### Directory login (LDAP / Active Directory)
+
+A directory is an SSO provider of `kind: "ldap"` (migration `0039`): same `/v1/sso/providers` CRUD, same group mappings, `require_mapping`, provisioning and provenance (`source: "sso:<provider>"`) as OIDC. The browser posts a name and a password; there is no redirect.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser / API client
+    participant C as Core
+    participant D as Directory
+    B->>C: POST /v1/auth/ldap/{provider}/login {username, password}
+    C->>D: TLS (ldaps:// or StartTLS), bind as the service account
+    C->>D: search user_base with user_filter ({username} escaped, RFC 4515)
+    D-->>C: exactly one entry (id_attr, username_attr)
+    C->>D: bind as that entry with the password
+    C->>D: search group_base with group_filter ({dn}), as the service account
+    C->>C: map groups to (role, scope), provision the account
+    C-->>B: session (pending when the user has TOTP)
+```
+
+| Setting (`ldap`) | Default | Notes |
+|------------------|---------|-------|
+| `url` | required | `ldaps://host[:636]`, or `ldap://` with `start_tls: true`. Plain `ldap://` only with `DELBERT_COOKIE_INSECURE=true` (development) |
+| `bind_dn`, `bind_password` | anonymous search | The service account that finds users and groups; the password is sealed like an OIDC client secret, write-only (absent on update: kept) |
+| `user_base`, `user_filter` | -, `(&(objectClass=person)(uid={username}))` | Subtree search; must contain `{username}` |
+| `username_attr` | `uid` | The account name in Delbert |
+| `id_attr` | `entryUUID` | The stable identity (binary values as hex); a rename in the directory keeps the account |
+| `group_base`, `group_filter` | none, `(&(objectClass=groupOfNames)(member={dn}))` | No `group_base`: the user has no groups. `{dn}` and `{username}` are escaped |
+| `group_name_attr` | `cn` | The name the mappings use |
+| `ca_pem` | system roots | Extra CA certificates for the directory's TLS certificate |
+
+**Active Directory** (the console's "Add Active Directory" preset): `user_filter: (&(objectCategory=person)(objectClass=user)(sAMAccountName={username}))`, `username_attr: sAMAccountName`, `id_attr: objectGUID`, `group_filter: (&(objectClass=group)(member:1.2.840.113556.1.4.1941:={dn}))` (`LDAP_MATCHING_RULE_IN_CHAIN`: nested groups), `url: ldaps://<domain controller>` (AD wants LDAPS or StartTLS for binds). Use a dedicated read-only service account.
+
+Rules:
+- An empty password is refused before the directory is asked (an unauthenticated bind succeeds on many servers). A name with control characters is refused; filter values are escaped, so `*` or `)(uid=*` match nothing.
+- The user search must find exactly one entry; a wrong password, an unknown or ambiguous name all answer `401` with the same message. No mapped group with `require_mapping`: `403`, and the roles from the previous login go.
+- A directory that cannot be reached or whose certificate fails: `502` (not counted as a failed guess). Failed guesses count in the login throttle under `ldap:<provider>:<name>`; every outcome is audited as `auth.login`.
+- **MFA:** directories do not do a second factor, so directory users follow the local MFA policy (`DELBERT_MFA`, TOTP enrolment), unlike OIDC users, for whom MFA is the provider's job.
+- A local account with the same name is never adopted (as with OIDC). The provider's "Test" button binds as the service account and reads `user_base`.
+
+### SAML (through an OIDC broker)
+
+Delbert has no SAML code: no XML signature parsing in the Core, no C dependency, a smaller attack surface. A SAML identity provider (ADFS, Shibboleth, a SAML-only cloud IdP) is connected to an OIDC broker that Delbert already supports (Keycloak, Authentik, Dex with the SAML connector), and the broker is an ordinary OIDC provider in `/v1/sso/providers`.
+
+```mermaid
+flowchart LR
+    U[Browser] -->|OIDC code + PKCE| C[Delbert Core]
+    C -->|redirect| K[Broker realm<br/>Keycloak]
+    K -->|SAML AuthnRequest| I[SAML IdP<br/>ADFS / Shibboleth]
+    I -->|signed SAML response<br/>groups attribute| K
+    K -->|ID token with groups| C
+```
+
+Keycloak, verified end to end by `tests/saml_broker.rs` (Keycloak 26.4):
+1. Realm `delbert`, identity provider of type **SAML v2.0** with alias `corp`: the IdP's SSO URL, `Principal type: Subject NameID`, **Validate signatures on** with the IdP's signing certificate (or import the IdP metadata), `Sync mode: force`. At the IdP, register the broker as a service provider: entity ID `https://<keycloak>/realms/delbert`, ACS `https://<keycloak>/realms/delbert/broker/corp/endpoint`.
+2. Mappers on the identity provider: **Attribute Importer** for `email`, `firstName`, `lastName` (so the first login needs no profile form); **Advanced Attribute to Group** per group Delbert should see (e.g. attribute `groups` = `ops` → group `/ops`).
+3. Optional: in the `browser` flow, configure **Identity Provider Redirector** with default provider `corp`, so users go straight to the SAML IdP.
+4. A confidential OIDC client `delbert` with redirect URI `<Core public URL>/v1/auth/sso/<provider>/callback` and an `oidc-group-membership-mapper` (claim `groups`, full path off).
+5. In Delbert: `POST /v1/sso/providers` with `issuer: https://<keycloak>/realms/delbert`, the client, and the group mappings. MFA is the IdP's job, as for any OIDC provider.
 
 ## Data model changes (migrations 0010+)
 

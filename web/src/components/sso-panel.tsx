@@ -7,8 +7,24 @@ import { Badge, Cell, Row, Table } from "@/components/ui";
 import { callCore } from "@/lib/mutate";
 
 type Mapping = { group: string; role: string; tenant?: string | null };
+type Ldap = {
+  url: string;
+  start_tls: boolean;
+  bind_dn?: string | null;
+  user_base: string;
+  user_filter: string;
+  username_attr: string;
+  id_attr: string;
+  group_base?: string | null;
+  group_filter: string;
+  group_name_attr: string;
+  ca_pem?: string | null;
+};
 type Provider = {
   name: string;
+  kind: string;
+  /** As the API returns it: fields with a server default may be absent. */
+  ldap?: (Partial<Ldap> & { url: string; user_base: string }) | null;
   display_name: string;
   issuer: string;
   client_id: string;
@@ -23,23 +39,64 @@ type Provider = {
 
 const field = "rounded-md border border-border bg-surface px-2 py-1.5";
 const button = "rounded-md border border-border px-2 py-1 text-xs hover:bg-surface";
-const empty: Provider = { name: "", display_name: "", issuer: "", client_id: "", has_client_secret: false, scopes: ["openid", "profile", "email"], groups_claim: "groups", require_mapping: true, enabled: true, mappings: [] };
+/** The form's copy of a provider, with every directory field filled in. */
+type Draft = Omit<Provider, "ldap"> & { ldap?: Ldap | null };
 
-/** OIDC providers and the mapping from identity-provider groups to (role, scope). The client secret is write-only. */
+const empty: Draft = { name: "", kind: "oidc", display_name: "", issuer: "", client_id: "", has_client_secret: false, scopes: ["openid", "profile", "email"], groups_claim: "groups", require_mapping: true, enabled: true, mappings: [] };
+
+/** The Core's defaults for the directory fields it may leave out (src/ldap.rs). */
+const DEFAULTS = {
+  start_tls: false,
+  user_filter: "(&(objectClass=person)(uid={username}))",
+  username_attr: "uid",
+  id_attr: "entryUUID",
+  group_filter: "(&(objectClass=groupOfNames)(member={dn}))",
+  group_name_attr: "cn",
+};
+
+/** Starting points for a directory (docs/RBAC.md "Directory login"); every field stays editable. */
+const PRESETS: Record<"ldap" | "ad", Ldap> = {
+  ldap: {
+    ...DEFAULTS,
+    url: "ldaps://ldap.example.com",
+    bind_dn: "cn=delbert,ou=services,dc=example,dc=com",
+    user_base: "ou=people,dc=example,dc=com",
+    group_base: "ou=groups,dc=example,dc=com",
+  },
+  // Active Directory: sAMAccountName logins, objectGUID identity, nested groups (LDAP_MATCHING_RULE_IN_CHAIN).
+  ad: {
+    url: "ldaps://dc1.example.com",
+    start_tls: false,
+    bind_dn: "CN=svc-delbert,OU=Service Accounts,DC=example,DC=com",
+    user_base: "DC=example,DC=com",
+    user_filter: "(&(objectCategory=person)(objectClass=user)(sAMAccountName={username}))",
+    username_attr: "sAMAccountName",
+    id_attr: "objectGUID",
+    group_base: "DC=example,DC=com",
+    group_filter: "(&(objectClass=group)(member:1.2.840.113556.1.4.1941:={dn}))",
+    group_name_attr: "cn",
+  },
+};
+
+/**
+ * Sign-in providers: OIDC (redirect) and LDAP / Active Directory (name and password checked by the
+ * directory), and the mapping from their groups to (role, scope). Secrets are write-only.
+ */
 export function SsoPanel({ providers, roles, tenants, canWrite }: { providers: Provider[]; roles: string[]; tenants: string[]; canWrite: boolean }) {
   const t = useTranslations("sso");
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Provider | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [secret, setSecret] = useState("");
   const [results, setResults] = useState<Record<string, { ok: boolean; detail: string }>>({});
 
-  const set = (patch: Partial<Provider>) => setDraft((d) => (d ? { ...d, ...patch } : d));
+  const set = (patch: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
+  const setLdap = (patch: Partial<Ldap>) => setDraft((d) => (d?.ldap ? { ...d, ldap: { ...d.ldap, ...patch } } : d));
   const setMapping = (i: number, patch: Partial<Mapping>) => set({ mappings: draft!.mappings.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
 
-  function open(p: Provider, fresh: boolean) {
-    setDraft(structuredClone(p));
+  function open(p: Provider | Draft, fresh: boolean) {
+    setDraft(structuredClone({ ...p, ldap: p.ldap ? { ...DEFAULTS, ...p.ldap } : null }));
     setIsNew(fresh);
     setSecret("");
     setError(null);
@@ -48,18 +105,29 @@ export function SsoPanel({ providers, roles, tenants, canWrite }: { providers: P
   async function save() {
     if (!draft) return;
     setError(null);
-    const body = {
+    const directory = draft.kind === "ldap" && draft.ldap;
+    const common = {
       name: draft.name.trim(),
+      kind: draft.kind,
       display_name: draft.display_name.trim(),
-      issuer: draft.issuer.trim(),
-      client_id: draft.client_id.trim(),
-      client_secret: secret || null, // absent on update keeps the stored secret
-      scopes: draft.scopes,
-      groups_claim: draft.groups_claim.trim() || "groups",
       require_mapping: draft.require_mapping,
       enabled: draft.enabled,
       mappings: draft.mappings.filter((m) => m.group.trim() && m.role).map((m) => ({ group: m.group.trim(), role: m.role, tenant: m.tenant || null })),
     };
+    const body = directory
+      ? {
+          ...common,
+          // An absent password keeps the stored one; empty optional fields are sent as absent.
+          ldap: { ...directory, bind_dn: directory.bind_dn?.trim() || null, group_base: directory.group_base?.trim() || null, ca_pem: directory.ca_pem?.trim() || null, bind_password: secret || null },
+        }
+      : {
+          ...common,
+          issuer: draft.issuer.trim(),
+          client_id: draft.client_id.trim(),
+          client_secret: secret || null, // absent on update keeps the stored secret
+          scopes: draft.scopes,
+          groups_claim: draft.groups_claim.trim() || "groups",
+        };
     const r = isNew ? await callCore("POST", "/v1/sso/providers", body) : await callCore("PUT", `/v1/sso/providers/${encodeURIComponent(draft.name)}`, body);
     if (!r.ok) return setError(r.error ?? "?");
     setDraft(null);
@@ -92,7 +160,9 @@ export function SsoPanel({ providers, roles, tenants, canWrite }: { providers: P
               {p.display_name} <span className="text-muted">({p.name})</span>
               {p.redirect_uri && <p className="break-all text-xs text-muted">{t("redirectUri")}: {p.redirect_uri}</p>}
             </Cell>
-            <Cell>{p.issuer}</Cell>
+            <Cell>
+              <Badge>{p.kind === "ldap" ? "LDAP" : "OIDC"}</Badge> <span className="break-all">{p.ldap?.url ?? p.issuer}</span>
+            </Cell>
             <Cell>{p.enabled ? <Badge tone="ok">{t("enabled")}</Badge> : <Badge>{t("disabled")}</Badge>}</Cell>
             <Cell>{p.mappings.length}</Cell>
             <Cell>
@@ -122,9 +192,17 @@ export function SsoPanel({ providers, roles, tenants, canWrite }: { providers: P
       </Table>
 
       {canWrite && !draft && (
-        <button type="button" className="rounded-md bg-action px-3 py-1.5 text-sm font-medium text-action-fg" onClick={() => open(empty, true)}>
-          {t("add")}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="rounded-md bg-action px-3 py-1.5 text-sm font-medium text-action-fg" onClick={() => open(empty, true)}>
+            {t("add")}
+          </button>
+          <button type="button" className="rounded-md border border-border px-3 py-1.5 text-sm" onClick={() => open({ ...empty, kind: "ldap", scopes: [], groups_claim: "cn", ldap: PRESETS.ldap }, true)}>
+            {t("addLdap")}
+          </button>
+          <button type="button" className="rounded-md border border-border px-3 py-1.5 text-sm" onClick={() => open({ ...empty, kind: "ldap", scopes: [], groups_claim: "cn", ldap: PRESETS.ad }, true)}>
+            {t("addAd")}
+          </button>
+        </div>
       )}
 
       {canWrite && draft && (
@@ -141,26 +219,81 @@ export function SsoPanel({ providers, roles, tenants, canWrite }: { providers: P
               <span className="text-muted">{t("displayName")}</span>
               <input value={draft.display_name} onChange={(e) => set({ display_name: e.target.value })} className={field} />
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-muted">{t("issuer")}</span>
-              <input value={draft.issuer} onChange={(e) => set({ issuer: e.target.value })} placeholder="https://idp.example.com/realms/main" className={field} />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-muted">{t("clientId")}</span>
-              <input value={draft.client_id} onChange={(e) => set({ client_id: e.target.value })} className={field} />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-muted">{t("clientSecret")}</span>
-              <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" placeholder={draft.has_client_secret ? t("secretKept") : ""} className={field} />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-muted">{t("groupsClaim")}</span>
-              <input value={draft.groups_claim} onChange={(e) => set({ groups_claim: e.target.value })} className={field} />
-            </label>
-            <label className="flex flex-col gap-1 md:col-span-2">
-              <span className="text-muted">{t("scopes")}</span>
-              <input value={draft.scopes.join(" ")} onChange={(e) => set({ scopes: e.target.value.split(/\s+/).filter(Boolean) })} className={field} />
-            </label>
+            {draft.kind === "ldap" && draft.ldap ? (
+              <>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">{t("ldapUrl")}</span>
+                  <input value={draft.ldap.url} onChange={(e) => setLdap({ url: e.target.value })} className={`${field} font-mono`} />
+                </label>
+                <label className="flex items-center gap-2 self-end py-1.5">
+                  <input type="checkbox" checked={draft.ldap.start_tls} onChange={(e) => setLdap({ start_tls: e.target.checked })} />
+                  {t("startTls")}
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">{t("bindDn")}</span>
+                  <input value={draft.ldap.bind_dn ?? ""} onChange={(e) => setLdap({ bind_dn: e.target.value })} className={`${field} font-mono`} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">{t("bindPassword")}</span>
+                  <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" placeholder={draft.has_client_secret ? t("secretKept") : ""} className={field} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">{t("userBase")}</span>
+                  <input value={draft.ldap.user_base} onChange={(e) => setLdap({ user_base: e.target.value })} className={`${field} font-mono`} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">{t("userFilter")}</span>
+                  <input value={draft.ldap.user_filter} onChange={(e) => setLdap({ user_filter: e.target.value })} className={`${field} font-mono`} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">{t("usernameAttr")}</span>
+                  <input value={draft.ldap.username_attr} onChange={(e) => setLdap({ username_attr: e.target.value })} className={`${field} font-mono`} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">{t("idAttr")}</span>
+                  <input value={draft.ldap.id_attr} onChange={(e) => setLdap({ id_attr: e.target.value })} className={`${field} font-mono`} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">{t("groupBase")}</span>
+                  <input value={draft.ldap.group_base ?? ""} onChange={(e) => setLdap({ group_base: e.target.value })} className={`${field} font-mono`} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">{t("groupFilter")}</span>
+                  <input value={draft.ldap.group_filter} onChange={(e) => setLdap({ group_filter: e.target.value })} className={`${field} font-mono`} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">{t("groupNameAttr")}</span>
+                  <input value={draft.ldap.group_name_attr} onChange={(e) => setLdap({ group_name_attr: e.target.value })} className={`${field} font-mono`} />
+                </label>
+                <label className="flex flex-col gap-1 md:col-span-2">
+                  <span className="text-muted">{t("caPem")}</span>
+                  <textarea rows={3} value={draft.ldap.ca_pem ?? ""} onChange={(e) => setLdap({ ca_pem: e.target.value })} placeholder="-----BEGIN CERTIFICATE-----" className={`${field} font-mono text-xs`} />
+                </label>
+              </>
+            ) : (
+              <>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">{t("issuer")}</span>
+                  <input value={draft.issuer} onChange={(e) => set({ issuer: e.target.value })} placeholder="https://idp.example.com/realms/main" className={field} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">{t("clientId")}</span>
+                  <input value={draft.client_id} onChange={(e) => set({ client_id: e.target.value })} className={field} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">{t("clientSecret")}</span>
+                  <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" placeholder={draft.has_client_secret ? t("secretKept") : ""} className={field} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">{t("groupsClaim")}</span>
+                  <input value={draft.groups_claim} onChange={(e) => set({ groups_claim: e.target.value })} className={field} />
+                </label>
+                <label className="flex flex-col gap-1 md:col-span-2">
+                  <span className="text-muted">{t("scopes")}</span>
+                  <input value={draft.scopes.join(" ")} onChange={(e) => set({ scopes: e.target.value.split(/\s+/).filter(Boolean) })} className={field} />
+                </label>
+              </>
+            )}
           </div>
           <div className="flex flex-wrap gap-x-6 gap-y-2">
             <label className="flex items-center gap-2">
@@ -206,7 +339,7 @@ export function SsoPanel({ providers, roles, tenants, canWrite }: { providers: P
           </fieldset>
 
           <div className="flex gap-2">
-            <button type="button" onClick={save} disabled={!draft.name.trim() || !draft.issuer.trim() || !draft.client_id.trim()} className="rounded-md bg-action px-3 py-1.5 font-medium text-action-fg disabled:opacity-50">
+            <button type="button" onClick={save} disabled={!draft.name.trim() || (draft.ldap ? !draft.ldap.url.trim() || !draft.ldap.user_base.trim() : !draft.issuer.trim() || !draft.client_id.trim())} className="rounded-md bg-action px-3 py-1.5 font-medium text-action-fg disabled:opacity-50">
               {t("save")}
             </button>
             <button type="button" onClick={() => setDraft(null)} className={button}>

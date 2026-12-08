@@ -5,15 +5,23 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 type Step = "password" | "mfa";
-const KNOWN = ["invalid", "throttled", "invalidCode", "unavailable", "expired"] as const;
+const KNOWN = ["invalid", "throttled", "invalidCode", "unavailable", "expired", "noRole", "directory"] as const;
 
 const inputClass = "w-full rounded-md border border-border bg-surface px-3 py-2 text-fg placeholder:text-muted";
 const buttonClass = "w-full rounded-md bg-action px-3 py-2 font-medium text-action-fg disabled:opacity-60";
 
-export function LoginForm({ providers, initialError }: { providers: { name: string; display_name: string }[]; initialError?: string }) {
+type Provider = { name: string; display_name: string; kind: string };
+
+/**
+ * Sign in: a local account or a directory (LDAP / Active Directory) with a name and password, then
+ * the second factor if one is enrolled; OIDC providers are links that start the redirect flow.
+ */
+export function LoginForm({ providers, initialError }: { providers: Provider[]; initialError?: string }) {
   const t = useTranslations("login");
   const router = useRouter();
   const [step, setStep] = useState<Step>("password");
+  const directories = providers.filter((p) => p.kind === "ldap");
+  const redirects = providers.filter((p) => p.kind !== "ldap");
   const [error, setError] = useState<string | undefined>(initialError);
   const [busy, setBusy] = useState(false);
   // Until the page is interactive the form must not be submittable: a native submit would put the
@@ -41,7 +49,7 @@ export function LoginForm({ providers, initialError }: { providers: { name: stri
     setError(undefined);
     const { ok, data } =
       step === "password"
-        ? await post("/api/auth/login", { username: form.get("username"), password: form.get("password") })
+        ? await post("/api/auth/login", { username: form.get("username"), password: form.get("password"), provider: form.get("provider") ?? "" })
         : await post("/api/auth/mfa", { code: form.get("code") });
     setBusy(false);
     if (!ok) return show(data.error);
@@ -56,6 +64,19 @@ export function LoginForm({ providers, initialError }: { providers: { name: stri
       <form onSubmit={submit} method="post" className="space-y-4" noValidate>
         {step === "password" ? (
           <>
+            {directories.length > 0 ? (
+              <div className="space-y-1">
+                <label htmlFor="provider" className="text-sm font-medium">{t("account")}</label>
+                <select id="provider" name="provider" defaultValue={directories[0]?.name} className={inputClass}>
+                  {directories.map((p) => (
+                    <option key={p.name} value={p.name}>
+                      {p.display_name}
+                    </option>
+                  ))}
+                  <option value="">{t("localAccount")}</option>
+                </select>
+              </div>
+            ) : null}
             <div className="space-y-1">
               <label htmlFor="username" className="text-sm font-medium">{t("username")}</label>
               <input id="username" name="username" autoComplete="username" autoFocus required className={inputClass} />
@@ -79,10 +100,10 @@ export function LoginForm({ providers, initialError }: { providers: { name: stri
           {step === "password" ? (busy ? t("submitting") : t("submit")) : t("mfaSubmit")}
         </button>
       </form>
-      {step === "password" && providers.length > 0 ? (
+      {step === "password" && redirects.length > 0 ? (
         <div className="space-y-3">
           <p className="text-center text-sm text-muted">{t("ssoSeparator")}</p>
-          {providers.map((p) => (
+          {redirects.map((p) => (
             <a
               key={p.name}
               href={`/api/auth/sso/${encodeURIComponent(p.name)}`}

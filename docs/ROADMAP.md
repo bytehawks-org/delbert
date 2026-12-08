@@ -157,7 +157,9 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | Auth: scoped API tokens (migration `0014`) | complete | 2026-10-23 |
 | Auth: service accounts (users of kind `service` without password or login; tokens issued by an administrator) | complete | 2026-12-07 |
 | Auth: SSO via OIDC (authorization code + PKCE, group to (role, scope) mapping, break-glass; verified with Keycloak) | complete | 2026-10-23 |
-| Auth: SSO with Entra ID verified against a real tenant; groups overage; SAML; LDAP/AD | to-do | 2026-10-23 |
+| Auth: LDAP / Active Directory login (LDAPS/StartTLS, group search, AD nested groups, local MFA policy; tested against OpenLDAP) | complete | 2026-12-08 |
+| Auth: SAML through an OIDC broker (Keycloak; tested end to end) | complete | 2026-12-08 |
+| Auth: SSO with Entra ID verified against a real tenant; groups overage; a check against a real Active Directory | to-do | 2026-10-23 |
 | SSO: assignments show their source (manual / sso:<provider>) in the API and the UI | to-do | 2026-10-23 |
 | Auth: captcha (Turnstile) after repeated failures, WebAuthn, password breach check | to-do | 2026-10-23 |
 | Configuration file for the Core (TOML, env override, strict keys, `--check-config`) | complete | 2026-10-23 |
