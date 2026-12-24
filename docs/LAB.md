@@ -36,7 +36,7 @@ git clone https://github.com/bytehawks-org/delbert.git && cd delbert
 deploy/lab/build.sh          # packages and web UI into dist/; about 6 minutes on 4 CPUs the first time
 ```
 
-With a published release, put its `.deb` files and `delbert-web-<version>.tar.gz` in `dist/` instead and set `delbert_version`. (The release workflow does not publish the web archive yet.)
+With a published release, put its `.deb` files and `delbert-web-<version>.tar.gz` in `dist/` instead and set `delbert_version`.
 
 ## 3a. Machines as containers
 

@@ -42,17 +42,5 @@ fi
 
 packaging/build-packages.sh "$VERSION" "$TARGET" dist
 
-# The web UI: the standalone server of Next.js with its static files, architecture independent
-# but for optional native modules. Built in a copy, so the working copy stays clean.
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-tar -C web --exclude=./node_modules --exclude=./.next -cf - . | tar -C "$WORK" -xf -
-(
-    cd "$WORK"
-    npm ci --no-audit --no-fund
-    WEB_SESSION_SECRET=build-time-placeholder-not-used NEXT_TELEMETRY_DISABLED=1 npm run build
-    cp -r .next/static .next/standalone/.next/static
-    cp -r public .next/standalone/public
-)
-tar -C "$WORK/.next/standalone" --owner=0 --group=0 --mode=u=rwX,go=rX -czf "dist/delbert-web-$VERSION.tar.gz" .
+packaging/build-web.sh "$VERSION" dist
 ls -l dist

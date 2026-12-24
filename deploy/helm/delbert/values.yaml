@@ -97,8 +97,7 @@ postgresql:
     limits: { memory: 1Gi }
 
 externalDatabase:
-  # The roles must exist before the Core starts (docs/install.md "PostgreSQL";
-  # the owner needs CREATEROLE for the first start):
+  # The roles must exist before the Core starts (docs/install.md "PostgreSQL"):
   # url is the runtime role (delbert_rt), migrateUrl the schema owner.
   url: ""
   migrateUrl: ""

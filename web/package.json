@@ -12,6 +12,7 @@
     "build": "next build",
     "start": "next start",
     "gen:api": "openapi-typescript openapi.json -o src/lib/api/schema.d.ts",
+    "audit": "node scripts/audit.mjs",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test",
     "predev": "node scripts/copy-monaco.mjs",

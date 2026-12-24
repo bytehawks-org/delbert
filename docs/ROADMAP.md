@@ -188,9 +188,9 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | External providers: PKCS#11 (Thales Luna, Utimaco, CloudHSM, SoftHSM2 for tests) | to-do | 2026-10-24 |
 | External providers: AWS KMS/Secrets Manager, Azure Key Vault/Managed HSM, Google Cloud KMS/Secret Manager | to-do | 2026-10-24 |
 | Lab: Ansible playbook for a complete test stack ([LAB.md](LAB.md)); not run on real machines, not in CI | partial | 2026-12-24 |
-| Dependencies: known vulnerabilities fixed on the Rust side; `npm audit` in CI and DOMPurify inside Monaco open ([REVIEW.md](REVIEW.md) 1, 2) | partial | 2026-12-24 |
+| Dependencies: known vulnerabilities fixed, `cargo audit` and `npm audit` in CI with reviewed exceptions | complete | 2026-12-24 |
 | Encryption to agents and at rest: `age` 0.13 deprecates X25519 keys in favour of post-quantum ones (compiler warnings); needs a migration of the stored and enrolled keys | to-do | 2026-12-24 |
-| Core: first start on an external PostgreSQL without `CREATEROLE` ([REVIEW.md](REVIEW.md) 3) | to-do | 2026-12-24 |
-| Agent unit: `ProtectHome=read-only` against `create_home` and files under `/home` ([REVIEW.md](REVIEW.md) 4) | to-do | 2026-12-24 |
+| Core: first start on an external PostgreSQL without `CREATEROLE` ([REVIEW.md](REVIEW.md) 3) | complete | 2026-12-24 |
+| Agent unit: `ProtectHome=read-only` against `create_home` and files under `/home` ([REVIEW.md](REVIEW.md) 4) | complete | 2026-12-24 |
 | Certificates of the Core and NATS: warning before expiry, assisted renewal | to-do | 2026-12-24 |
 | Core and proxy: metrics endpoint | to-do | 2026-12-24 |

@@ -42,13 +42,13 @@ apt update && apt install -y postgresql nats-server git
 Create the roles and the database (`runuser -u postgres psql`). The owner runs the migrations; the runtime role cannot rewrite the audit trail:
 
 ```sql
-CREATE ROLE delbert LOGIN CREATEROLE PASSWORD '<owner password>';
+CREATE ROLE delbert LOGIN PASSWORD '<owner password>';
 CREATE DATABASE delbert OWNER delbert;
 CREATE ROLE delbert_app NOLOGIN;
 CREATE ROLE delbert_rt LOGIN PASSWORD '<runtime password>' IN ROLE delbert_app;
 ```
 
-Use passwords of letters and digits: they go into a URL. `CREATEROLE` is needed by the first start only and removed in step 3.
+Use passwords of letters and digits: they go into a URL. No role needs `CREATEROLE`: the Core finds `delbert_app` already there.
 
 ## 2. Keys and NATS
 
@@ -90,7 +90,6 @@ curl --cacert /etc/delbert/ca.pem https://delbert.example.com:8443/healthz      
 After the first successful start:
 
 ```sh
-runuser -u postgres -- psql -c 'ALTER ROLE delbert NOCREATEROLE'
 sed -i 's/^DELBERT_BOOTSTRAP_ADMIN_PASSWORD=.*/DELBERT_BOOTSTRAP_ADMIN_PASSWORD=/' /etc/delbert/core.env
 ```
 
@@ -126,15 +125,6 @@ journalctl -u delbert-agent -f                                # "applied policy 
 Instead of copying `ca.pem`: `--ca-sha256 <fingerprint>` (from `delbert-pki --dir /etc/delbert/keys fingerprint`). For a host behind a proxy the URL is `https://proxy.example.com:8443`. RPM hosts: the `.rpm` file, same options.
 
 Local settings, `/etc/delbert/agent.env`: `DELBERT_INTERVAL_SECS` (300), and the allow-lists `DELBERT_COMMAND_ALLOW` and `DELBERT_CRON_ALLOW`, empty by default ([POLICY.md](POLICY.md)). `systemctl restart delbert-agent` after a change.
-
-### Policies that write under /home
-
-The packaged unit makes `/home` and `/root` read-only for the agent. Policies with `create_home: true` or with files in home directories fail until the host allows it (the setting follows from the error seen; the drop-in itself has not been run):
-
-```sh
-systemctl edit delbert-agent        # add:  [Service]  and, on the next line,  ProtectHome=false
-systemctl restart delbert-agent
-```
 
 ## 6. The proxy
 
@@ -186,7 +176,7 @@ The certificates of the Core and of NATS last 365 days and are **not** renewed a
 
 | Symptom | Cause |
 |---------|-------|
-| Core stops at "permission denied to create role" | the schema owner has no `CREATEROLE` (step 1) |
+| Core stops at "permission denied to create role" | the role `delbert_app` was not created (step 1) |
 | Certificate name mismatch towards NATS or the Core | a URL with an IP address or a name that was not given to `bootstrap` |
 | NATS does not start | it cannot read `/etc/nats/certs`, or `/var/lib/nats` is missing |
 | Every agent refused by NATS | wrong issuer in `/etc/nats-server.conf`, or different passwords in it and in `core.env` / `proxy.env` |

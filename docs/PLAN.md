@@ -31,10 +31,10 @@ Added by the review of 2026-12-24 ([REVIEW.md](REVIEW.md)), to do **before 0.5**
 
 | # | Step | Size | Done when |
 |---|------|------|-----------|
-| 0.6 | **Mostly done 2026-12-24.** Rust side complete. Left: `npm audit` in CI, DOMPurify inside Monaco | S-M | `audit` green on `main` |
-| 0.7 | Migration 5 without `CREATEROLE` when `delbert_app` exists (it changes an applied migration: plan the checksum) | S | first start with the roles of [install.md](install.md) and no `CREATEROLE` |
-| 0.8 | Decide `ProtectHome` in the agent unit | S | `create_home: true` works from the package, or is refused with a clear message |
-| 0.9 | Web archive in the release workflow; the lab in CI | M | a green job that runs `deploy/lab/site.yml` |
+| 0.6 | **Done 2026-12-24.** Update the vulnerable crates and npm packages; `npm audit` in CI, with reviewed exceptions for DOMPurify inside Monaco | S-M | `audit` green on `main` |
+| 0.7 | **Done 2026-12-24.** Migration 5 without `CREATEROLE` when `delbert_app` exists (it changes an applied migration: plan the checksum) | S | first start with the roles of [install.md](install.md) and no `CREATEROLE` |
+| 0.8 | **Done 2026-12-24.** Decide `ProtectHome` in the agent unit | S | `create_home: true` works from the package, or is refused with a clear message |
+| 0.9 | **Done 2026-12-24.** Web archive in the release workflow; the lab in CI | M | a green job that runs `deploy/lab/site.yml` |
 
 ## Phase 1 - Close the safety gaps (before anybody else runs it)
 

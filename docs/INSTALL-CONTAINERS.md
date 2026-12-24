@@ -128,7 +128,7 @@ web:
   ingress: { enabled: true, className: traefik, host: ui.example.com, tlsSecret: delbert-web-tls }
 ```
 
-For your own PostgreSQL (recommended in production) add the block below, after creating the roles as in [install.md](install.md#postgresql-when-you-bring-your-own); the owner needs `CREATEROLE` for the first start.
+For your own PostgreSQL (recommended in production) add the block below, after creating the roles as in [install.md](install.md#postgresql-when-you-bring-your-own).
 
 ```yaml
 postgresql: { enabled: false }
