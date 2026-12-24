@@ -187,7 +187,7 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | External providers, first backend (optional): OpenBao/Vault (Transit wrap and Ed25519 signing, PKI sign-CSR, KV references). Check Ed25519 support per provider before choosing; HSM via PKCS#11 needs an isolated FFI crate (`unsafe_code` exception) | to-do | 2026-10-24 |
 | External providers: PKCS#11 (Thales Luna, Utimaco, CloudHSM, SoftHSM2 for tests) | to-do | 2026-10-24 |
 | External providers: AWS KMS/Secrets Manager, Azure Key Vault/Managed HSM, Google Cloud KMS/Secret Manager | to-do | 2026-10-24 |
-| Lab: Ansible playbook for a complete test stack ([LAB.md](LAB.md)); not run on real machines, not in CI | partial | 2026-12-24 |
+| Lab: Ansible playbook for a complete test stack ([LAB.md](LAB.md)); in CI on containers, run by hand on virtual machines | complete | 2026-12-24 |
 | Dependencies: known vulnerabilities fixed, `cargo audit` and `npm audit` in CI with reviewed exceptions | complete | 2026-12-24 |
 | Encryption to agents and at rest: `age` 0.13 deprecates X25519 keys in favour of post-quantum ones (compiler warnings); needs a migration of the stored and enrolled keys | to-do | 2026-12-24 |
 | Core: first start on an external PostgreSQL without `CREATEROLE` ([REVIEW.md](REVIEW.md) 3) | complete | 2026-12-24 |
