@@ -1,0 +1,56 @@
+# Hosts in group "db": MySQL (Ubuntu) or MariaDB (Debian) with an application database. Shows
+# `when` on facts, a secret, and a `command` that the host itself had to allow.
+apiVersion: delbert/v1
+kind: Policy
+metadata: { name: mysql, tenant: lab }
+spec:
+  target: { groups: [db] }
+  secrets: [shop_db_password]
+  resources:
+    - id: mysql
+      package: { name: mysql-server, state: present }
+      when: "facts.distribution == 'ubuntu'"
+    - id: mariadb
+      package: { name: mariadb-server, state: present }
+      when: "facts.distribution == 'debian'"
+    - id: settings
+      copy:
+        dest: /etc/mysql/conf.d/90-delbert.cnf
+        mode: "0644"
+        content: |
+          [mysqld]
+          max_connections = 60
+          skip_name_resolve = ON
+      notify: [mysql-restart, mariadb-restart]
+    - id: mysql-service
+      service: { name: mysql, state: started, enabled: true }
+      when: "facts.distribution == 'ubuntu'"
+    - id: mariadb-service
+      service: { name: mariadb, state: started, enabled: true }
+      when: "facts.distribution == 'debian'"
+    # The schema and the account. The rendered file holds the password: root only.
+    - id: shop-sql
+      template: { src: "artifact://shop-db.sql.j2", dest: /etc/mysql/shop-db.sql, mode: "0600" }
+    - id: shop-script
+      copy: { src: "artifact://shop-db.sh", dest: /usr/local/sbin/shop-db, mode: "0755" }
+    - id: shop-db
+      command:
+        argv: [/usr/local/sbin/shop-db, apply]
+        unless: [/usr/local/sbin/shop-db, check]
+        user: root
+        timeout_seconds: 60
+      depends_on: [shop-sql, shop-script]
+    - id: mysql-restart
+      handler: true
+      service: { name: mysql, state: restarted }
+      when: "facts.distribution == 'ubuntu'"
+      remediation:
+        verify: { settle_seconds: 3, timeout_seconds: 60, port: 3306 }
+        on_failure: rollback
+    - id: mariadb-restart
+      handler: true
+      service: { name: mariadb, state: restarted }
+      when: "facts.distribution == 'debian'"
+      remediation:
+        verify: { settle_seconds: 3, timeout_seconds: 60, port: 3306 }
+        on_failure: rollback

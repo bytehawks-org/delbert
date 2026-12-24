@@ -1,0 +1,42 @@
+# Stage 0: the machines are what the lab expects, know each other by name, and are up to date
+# enough to install packages.
+- name: Prepare the machines
+  hosts: all
+  gather_facts: true
+  tasks:
+    - name: The machine is a supported one
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.os_family == 'Debian'
+          - ansible_facts.service_mgr == 'systemd'
+          - ansible_facts.architecture in ['x86_64', 'aarch64']
+        fail_msg: "The lab needs Debian or Ubuntu with systemd on amd64/arm64 (docs/LAB.md)"
+
+    - name: The control plane runs on Debian 13 (PostgreSQL 17, nats-server 2.10, Node.js 20)
+      ansible.builtin.assert:
+        that: ansible_facts.distribution == 'Debian' and ansible_facts.distribution_major_version is version('13', '>=')
+        fail_msg: "core01 must be Debian 13 or later: other releases do not ship PostgreSQL 17"
+      when: inventory_hostname in groups['core']
+
+    - name: The clocks agree (policies, proofs and certificates are time-bound)
+      ansible.builtin.assert:
+        that: (ansible_facts.date_time.epoch | int - now(utc=true).timestamp() | int) | abs < 60
+        fail_msg: "This machine's clock is off by a minute or more: enable NTP"
+
+    # unsafe_writes: in a container /etc/hosts is a mount and cannot be replaced by a rename.
+    - name: Names of the lab in /etc/hosts (use DNS outside a lab)
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} delbert lab"
+        block: |
+          {{ hostvars[groups['core'][0]].lab_ip }} {{ core_fqdn }}
+          {{ hostvars[groups['proxy'][0]].lab_ip }} {{ proxy_fqdn }}
+        unsafe_writes: true
+
+    - name: Base packages
+      ansible.builtin.apt:
+        name: [ca-certificates, curl]
+        update_cache: true
+
+    - name: Directory for the Delbert packages
+      ansible.builtin.file: { path: /var/cache/delbert, state: directory, mode: "0755" }

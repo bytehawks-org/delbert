@@ -1,0 +1,7 @@
+-- Managed by Delbert (policy "mysql"). Every statement can run again.
+CREATE DATABASE IF NOT EXISTS shop;
+CREATE TABLE IF NOT EXISTS shop.products (id INT PRIMARY KEY, name VARCHAR(80) NOT NULL);
+INSERT IGNORE INTO shop.products VALUES (1, 'red carpet'), (2, 'typewriter');
+CREATE USER IF NOT EXISTS 'shop'@'%' IDENTIFIED BY '{{ secrets.shop_db_password }}';
+ALTER USER 'shop'@'%' IDENTIFIED BY '{{ secrets.shop_db_password }}';
+GRANT SELECT, INSERT, UPDATE, DELETE ON shop.* TO 'shop'@'%';

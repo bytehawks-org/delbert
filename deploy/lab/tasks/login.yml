@@ -1,0 +1,20 @@
+# Log in to the Core as admin from the machine the play runs on; sets `api_headers`.
+- name: Log in as admin
+  ansible.builtin.uri:
+    url: "{{ core_url }}/v1/auth/login"
+    method: POST
+    ca_path: /etc/delbert/ca.pem
+    body_format: json
+    body: { username: admin, password: "{{ admin_password }}" }
+  register: login
+  no_log: true
+
+- name: The session opens the API (an administrator with MFA needs an API token instead)
+  ansible.builtin.assert:
+    that: not (login.json.mfa_required | default(false))
+    fail_msg: "admin has MFA enabled: this playbook cannot answer the second factor (docs/LAB.md)"
+
+- name: Remember the session
+  ansible.builtin.set_fact:
+    api_headers: { Authorization: "Bearer {{ login.json.token }}" }
+  no_log: true

@@ -41,6 +41,8 @@ dg apply policy.yaml --root /tmp/sandbox   # converge a sandbox; the real system
 | Linux agent | `install-agent.sh --core-url ... --ca-file ca.pem --agent-id ... --psk ...` | package + enrollment |
 | Windows agent | `install-agent.ps1`, or `msiexec /i delbert-agent-<v>-x64.msi /qn CORE_URL=... ENROLL_PSK=...` | Windows Service |
 
+Step by step: [containers and Kubernetes](docs/INSTALL-CONTAINERS.md), [virtual or physical machines](docs/INSTALL-LINUX.md). A complete test stack with one playbook: [docs/LAB.md](docs/LAB.md).
+
 No release is published yet: [docs/install.md](docs/install.md) says how to build the artifacts and what was actually verified.
 
 ## Development (Podman, no Rust needed on the host)

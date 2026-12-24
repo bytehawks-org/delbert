@@ -1,0 +1,33 @@
+# Hosts in group "web": nginx with one site. Shows package, templates with facts and variables,
+# a handler, and remediation (a configuration that stops nginx is rolled back).
+apiVersion: delbert/v1
+kind: Policy
+metadata: { name: nginx, tenant: lab }
+spec:
+  target: { groups: [web] }
+  vars: { http_port: 80, site_title: "untitled" }
+  resources:
+    - id: nginx
+      package: { name: nginx, state: present }
+    - id: docroot
+      file: { path: /srv/lab, state: directory, mode: "0755" }
+    - id: page
+      template: { src: "artifact://index.html.j2", dest: /srv/lab/index.html, mode: "0644" }
+      depends_on: [docroot]
+    - id: default-site
+      file: { path: /etc/nginx/sites-enabled/default, state: absent }
+      depends_on: [nginx]
+      notify: [nginx-restart]
+    - id: site
+      template: { src: "artifact://nginx-site.conf.j2", dest: /etc/nginx/conf.d/lab.conf, mode: "0644" }
+      depends_on: [nginx, docroot]
+      notify: [nginx-restart]
+    - id: nginx-service
+      service: { name: nginx, state: started, enabled: true }
+      depends_on: [site]
+    - id: nginx-restart
+      handler: true
+      service: { name: nginx, state: restarted }
+      remediation:
+        verify: { settle_seconds: 3, timeout_seconds: 30, port: 80 }
+        on_failure: rollback

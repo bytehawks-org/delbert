@@ -1,5 +1,15 @@
 # Delbert - Changelog
 
+## 2026-12-24
+
+- **The lab** ([LAB.md](LAB.md), `deploy/lab/`): an Ansible playbook that installs Core, proxy and two agents (nginx, MySQL) from the packages, on systemd containers or on real machines, and verifies them.
+- **Step-by-step guides:** [INSTALL-CONTAINERS.md](INSTALL-CONTAINERS.md) and [INSTALL-LINUX.md](INSTALL-LINUX.md); [install.md](install.md) stays the reference.
+- **Project review** ([REVIEW.md](REVIEW.md)): ten findings, among them vulnerable dependencies (open) and a first start that fails on your own PostgreSQL (documented: the owner needs `CREATEROLE` once).
+- **Web UI without containers:** `delbert-web.service`, `web.env.example` and an archive built by `deploy/lab/build.sh`.
+- **Site NATS follows the proxy's certificate:** `site-nats-certs.sh` and a drop-in for `delbert-proxy.service`.
+- **Packaged examples** use DNS names (certificates hold no IP address) and a separate certificate directory for NATS.
+- **Renewal of the Core's and NATS's certificates** documented ([ROTATION.md](ROTATION.md)).
+
 ## 2026-11-15
 
 ### Phase 0 of the plan: proving what exists

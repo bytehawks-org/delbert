@@ -1,0 +1,18 @@
+# Every host of the tenant (no target): a banner and a service account.
+apiVersion: delbert/v1
+kind: Policy
+metadata: { name: baseline, tenant: lab }
+spec:
+  target: {}
+  resources:
+    - id: motd
+      copy:
+        dest: /etc/motd
+        mode: "0644"
+        content: |
+          This host is managed by Delbert: local changes to managed files are reverted.
+    - id: operators
+      group: { name: operators, gid: 1800 }
+    - id: operator
+      user: { name: labop, uid: 1800, group: operators, shell: /bin/bash, comment: "Lab operator" }
+      depends_on: [operators]

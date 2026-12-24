@@ -11,7 +11,7 @@ api_docs = false
 public_url = "https://delbert.example.com:8443"      # CHANGE: how users and agents reach the Core
 
 [nats]
-url = "tls://127.0.0.1:4222"
+url = "tls://delbert.example.com:4222"               # CHANGE: a --nats-dns name; an IP address is not in the certificate
 ca_file = "/etc/delbert/keys/ca.pem"
 client_cert_file = "/etc/delbert/keys/core-nats.pem"
 client_key_file = "/etc/delbert/keys/core-nats.key"

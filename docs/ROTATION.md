@@ -57,6 +57,21 @@ Settings of the Core (environment or `[pki]`): `DELBERT_CA_CERT_FILE`/`DELBERT_C
 
 Do not retire a CA while server certificates (Core, NATS) are still issued by it, or while agents still hold certificates from it: they would lock themselves out. An agent that stays offline through steps 2-4 must be enrolled again. Verified live: announce (agent bundle 1 → 2 CAs), switch (agent certificate renewed from CA2 and reconnected, next policy applied), retire (bundle 2 → 1, next policy applied), and the refusal to retire the active CA.
 
+## Server certificates of the Core and of NATS
+
+`core`, `nats` and `core-nats` last 365 days (`bootstrap --days`). **Nothing renews them and nothing warns before they expire**; after that no agent can connect. Look with `openssl x509 -in core.pem -noout -enddate`. `bootstrap` creates what is missing, so move the old ones away and run it again with the **same names** (package install; run on 2026-12-24, agents and the proxy were back within 5 seconds):
+
+```sh
+cd /etc/delbert/keys && old=/etc/delbert/keys-old-$(date +%F) && install -d -m 0700 "$old"
+mv core.pem core.key nats.pem nats.key core-nats.pem core-nats.key "$old"/
+delbert-pki --dir . bootstrap --core-dns delbert.example.com --nats-dns delbert.example.com
+chgrp delbert *.key && chmod 0640 *.key
+install -m 0640 -o root -g nats ca.pem nats.pem nats.key /etc/nats/certs/
+systemctl restart nats-server delbert-core
+```
+
+Never move `ca.*`, `secrets.key`, `k1.*` or `nats-issuer.*`. Kubernetes: the same `bootstrap` in your `keys/` directory (with the in-cluster names), then replace the Secret `delbert-pki` and restart the Core and NATS. Containers: the same in the volume `delbert_keys` with the `init` service (neither has been run).
+
 ## Proxy certificate
 
 The proxy renews its certificate before it expires (less than a third of the lifetime left, or `--renew-before-secs`, never within an hour of issuing; checked every `DELBERT_RENEW_CHECK_SECS`, default 3600) by sending a CSR with a **new key**, signed with the current key, to `POST /v1/proxies/{site}/renew`. The Core keeps the previous key valid until the new one is used (for the NATS callout and the signed requests). Because the proxy's NATS clients, HTTPS listener and the site's NATS server all use the certificate files, the proxy writes them atomically and then **stops cleanly**; run it under a supervisor that restarts it (systemd `Restart=always`, a container restart policy, a Kubernetes pod) and restart or reload the site's NATS server with it. The renewal response carries the Core's current CA bundle, so a CA rotation reaches proxies at their next renewal.

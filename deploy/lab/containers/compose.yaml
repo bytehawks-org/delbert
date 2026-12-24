@@ -1,0 +1,57 @@
+# Four lab machines as systemd containers (docs/LAB.md "Machines as containers"). Privileged:
+# run them on a workstation or a throw-away VM, never on a server that does something else.
+#
+#   mkdir -p ssh && ssh-keygen -q -t ed25519 -N '' -f ssh/id_lab
+#   docker compose up -d --build          # or: sudo podman compose up -d --build
+#
+# Everything is published on 127.0.0.1 only.
+name: delbert-lab
+
+x-machine: &machine
+  privileged: true
+  restart: "no"
+  tmpfs: [/run, /run/lock, /tmp]
+  volumes: ["./ssh/id_lab.pub:/run-lab/id_lab.pub:ro,z"]
+
+services:
+  core01:
+    <<: *machine
+    build: { context: ., dockerfile: Containerfile }
+    image: localhost/delbert-lab-debian
+    hostname: core01
+    ports:
+      - "127.0.0.1:2210:22"
+      - "127.0.0.1:8443:8443"      # Core API and Swagger UI
+      - "127.0.0.1:3000:3000"      # web UI
+    networks: { lab: { ipv4_address: 192.168.99.10 } }
+
+  proxy01:
+    <<: *machine
+    image: localhost/delbert-lab-debian
+    pull_policy: never
+    depends_on: [core01]           # which builds the shared image
+    hostname: proxy01
+    ports: ["127.0.0.1:2220:22"]
+    networks: { lab: { ipv4_address: 192.168.99.20 } }
+
+  web01:
+    <<: *machine
+    image: localhost/delbert-lab-debian
+    pull_policy: never
+    depends_on: [core01]
+    hostname: web01
+    ports: ["127.0.0.1:2231:22", "127.0.0.1:8080:80"]
+    networks: { lab: { ipv4_address: 192.168.99.31 } }
+
+  # Ubuntu, because it ships the real MySQL (Debian has MariaDB): also a mixed fleet.
+  db01:
+    <<: *machine
+    build: { context: ., dockerfile: Containerfile, args: { BASE: "docker.io/library/ubuntu:24.04" } }
+    image: localhost/delbert-lab-ubuntu
+    hostname: db01
+    ports: ["127.0.0.1:2232:22"]
+    networks: { lab: { ipv4_address: 192.168.99.32 } }
+
+networks:
+  lab:
+    ipam: { config: [{ subnet: 192.168.99.0/24 }] }

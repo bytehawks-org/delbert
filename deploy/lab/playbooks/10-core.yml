@@ -1,0 +1,198 @@
+# Stage 1: the control plane on one machine (docs/install.md "Linux packages"): PostgreSQL 17,
+# the CA and the keys, NATS, the Core and, optionally, the web UI.
+- name: Control plane
+  hosts: core
+  gather_facts: true
+  vars:
+    deb_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts.architecture] }}"
+  handlers:
+    - name: Restart NATS
+      ansible.builtin.systemd_service: { name: nats-server, state: restarted }
+    - name: Restart the Core
+      ansible.builtin.systemd_service: { name: delbert-core, state: restarted }
+    - name: Restart the web UI
+      ansible.builtin.systemd_service: { name: delbert-web, state: restarted, daemon_reload: true }
+
+  tasks:
+    - name: PostgreSQL and NATS from the distribution
+      ansible.builtin.apt:
+        name: [postgresql, nats-server, git]
+        install_recommends: false
+
+    - name: PostgreSQL and NATS answer to systemd
+      ansible.builtin.systemd_service: { name: "{{ item }}", state: started, enabled: true }
+      loop: [postgresql, nats-server]
+
+    # --- Delbert packages -----------------------------------------------------------------------
+    - name: Copy the Delbert packages
+      ansible.builtin.copy:
+        src: "{{ delbert_dist }}/{{ item }}_{{ delbert_version }}_{{ deb_arch }}.deb"
+        dest: /var/cache/delbert/
+        mode: "0644"
+      loop: [delbert-tools, delbert-core]
+
+    - name: Install the Delbert packages
+      ansible.builtin.apt: { deb: "/var/cache/delbert/{{ item }}_{{ delbert_version }}_{{ deb_arch }}.deb" }
+      loop: [delbert-tools, delbert-core]
+
+    # --- keys -------------------------------------------------------------------------------------
+    - name: Create the CA, the certificates and the keys
+      ansible.builtin.command:
+        cmd: delbert-pki --dir /etc/delbert/keys bootstrap --core-dns {{ core_fqdn }} --nats-dns {{ core_fqdn }}
+        creates: /etc/delbert/keys/k1.key
+
+    - name: Find the private keys
+      ansible.builtin.find: { paths: /etc/delbert/keys, patterns: ["*.key", "*.seed"] }
+      register: private_keys
+
+    - name: Private keys are readable by the Core only
+      ansible.builtin.file: { path: "{{ item }}", owner: root, group: delbert, mode: "0640" }
+      loop: "{{ private_keys.files | map(attribute='path') | sort }}"
+
+    - name: Fetch the CA certificate (public)
+      ansible.builtin.fetch: { src: /etc/delbert/keys/ca.pem, dest: "{{ lab_credentials }}/ca.pem", flat: true }
+
+    - name: CA certificate for the web UI
+      ansible.builtin.copy: { src: /etc/delbert/keys/ca.pem, dest: /etc/delbert/ca.pem, remote_src: true, mode: "0644" }
+
+    # --- NATS -------------------------------------------------------------------------------------
+    # NATS gets a copy of its own three files: it must not be able to read the CA key.
+    - name: Directories of NATS
+      ansible.builtin.file: { path: "{{ item.path }}", state: directory, owner: "{{ item.owner }}", group: nats, mode: "0750" }
+      loop:
+        - { path: /etc/nats, owner: root }
+        - { path: /etc/nats/certs, owner: root }
+        - { path: /var/lib/nats, owner: nats }
+
+    - name: Certificate of NATS
+      ansible.builtin.copy:
+        src: "/etc/delbert/keys/{{ item }}"
+        dest: "/etc/nats/certs/{{ item }}"
+        remote_src: true
+        owner: root
+        group: nats
+        mode: "0640"
+      loop: [ca.pem, nats.pem, nats.key]
+      notify: Restart NATS
+
+    - name: Read the public key of the authorization callout
+      ansible.builtin.command: cat /etc/delbert/keys/nats-issuer.pub
+      register: nats_issuer
+      changed_when: false
+
+    - name: Configuration of NATS
+      ansible.builtin.template: { src: "{{ lab_dir }}/templates/nats-core.conf.j2", dest: /etc/nats-server.conf, owner: root, group: nats, mode: "0640" }
+      notify: Restart NATS
+
+    # --- PostgreSQL ---------------------------------------------------------------------------------
+    - name: Look for an administrator (only the first start needs the bootstrap password)
+      ansible.builtin.command:
+        argv: [runuser, -u, postgres, --, psql, -XtA, -d, delbert, -c, "SELECT count(*) FROM users"]
+      register: users
+      changed_when: false
+      failed_when: false
+
+    - name: Remember whether this is the first start
+      ansible.builtin.set_fact:
+        core_first_start: "{{ users.rc != 0 or users.stdout == '0' }}"
+
+    # Owner = migrations; runtime role = cannot rewrite the audit trail (docs/install.md).
+    # The first start needs CREATEROLE (migration 0005 creates delbert_app if missing); it is taken
+    # back below. The statements go through stdin, so no password shows up in the process list.
+    - name: Roles of PostgreSQL
+      ansible.builtin.command:
+        argv: [runuser, -u, postgres, --, psql, -X, -q, -v, ON_ERROR_STOP=1]
+        stdin: |
+          DO $$ BEGIN
+            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'delbert') THEN CREATE ROLE delbert LOGIN; END IF;
+            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'delbert_app') THEN CREATE ROLE delbert_app NOLOGIN; END IF;
+            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'delbert_rt') THEN CREATE ROLE delbert_rt LOGIN IN ROLE delbert_app; END IF;
+          END $$;
+          ALTER ROLE delbert {{ 'CREATEROLE' if core_first_start else 'NOCREATEROLE' }} PASSWORD '{{ pg_owner_password }}';
+          ALTER ROLE delbert_rt PASSWORD '{{ pg_runtime_password }}';
+      changed_when: false
+      no_log: true
+
+    - name: Look for the database
+      ansible.builtin.command:
+        argv: [runuser, -u, postgres, --, psql, -XtA, -c, "SELECT 1 FROM pg_database WHERE datname = 'delbert'"]
+      register: database
+      changed_when: false
+
+    - name: Create the database
+      ansible.builtin.command:
+        argv: [runuser, -u, postgres, --, createdb, --owner=delbert, delbert]
+      when: database.stdout != '1'
+      changed_when: true
+
+    # --- Core ---------------------------------------------------------------------------------------
+    - name: Settings of the Core
+      ansible.builtin.template: { src: "{{ lab_dir }}/templates/{{ item }}.j2", dest: "/etc/delbert/{{ item }}", owner: root, group: delbert, mode: "0640" }
+      loop: [core.toml, core.env]
+      notify: Restart the Core
+
+    - name: The Core accepts its settings
+      ansible.builtin.shell: set -a; . /etc/delbert/core.env; exec runuser -u delbert -- delbert-core --config /etc/delbert/core.toml --check-config
+      changed_when: false
+
+    - name: NATS uses its new configuration before the Core starts
+      ansible.builtin.meta: flush_handlers
+
+    - name: Start the Core
+      ansible.builtin.systemd_service: { name: delbert-core, state: started, enabled: true, daemon_reload: true }
+
+    - name: Wait for the Core
+      ansible.builtin.uri: { url: "{{ core_url }}/healthz", ca_path: /etc/delbert/keys/ca.pem }
+      register: health
+      until: health.status == 200
+      retries: 30
+      delay: 2
+
+    - name: The schema owner needs no more than its schema from now on
+      ansible.builtin.command:
+        argv: [runuser, -u, postgres, --, psql, -X, -q, -c, ALTER ROLE delbert NOCREATEROLE]
+      when: core_first_start
+      changed_when: true
+
+    # The running process has read it: nobody needs it on disk any more.
+    - name: Forget the bootstrap password
+      ansible.builtin.lineinfile:
+        path: /etc/delbert/core.env
+        regexp: "^DELBERT_BOOTSTRAP_ADMIN_PASSWORD="
+        line: "DELBERT_BOOTSTRAP_ADMIN_PASSWORD="
+
+    # --- web UI ---------------------------------------------------------------------------------------
+    - name: Web UI
+      when: lab_web_enabled | bool
+      block:
+        - name: Node.js
+          ansible.builtin.apt: { name: nodejs, install_recommends: false }
+
+        - name: Directory of the web UI
+          ansible.builtin.file: { path: /opt/delbert-web, state: directory, mode: "0755" }
+
+        - name: Unpack the web UI
+          ansible.builtin.unarchive:
+            src: "{{ delbert_dist }}/delbert-web-{{ delbert_version }}.tar.gz"
+            dest: /opt/delbert-web
+            owner: root
+            group: root
+          notify: Restart the web UI
+
+        - name: Settings of the web UI
+          ansible.builtin.template: { src: "{{ lab_dir }}/templates/web.env.j2", dest: /etc/delbert/web.env, owner: root, group: root, mode: "0600" }
+          notify: Restart the web UI
+
+        - name: Unit of the web UI
+          ansible.builtin.copy: { src: "{{ lab_dir }}/../systemd/delbert-web.service", dest: /etc/systemd/system/delbert-web.service, mode: "0644" }
+          notify: Restart the web UI
+
+        - name: Start the web UI
+          ansible.builtin.systemd_service: { name: delbert-web, state: started, enabled: true, daemon_reload: true }
+
+        - name: Wait for the web UI
+          ansible.builtin.uri: { url: "http://127.0.0.1:3000/login" }
+          register: ui
+          until: ui.status == 200
+          retries: 20
+          delay: 2

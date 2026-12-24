@@ -1,0 +1,84 @@
+# Stage 5: proves that the stack works. It changes one file by hand on web01 on purpose and
+# expects Delbert to put it back. Can be run alone at any time.
+- name: The control plane sees a compliant fleet
+  hosts: core
+  gather_facts: false
+  module_defaults:
+    ansible.builtin.uri: { ca_path: /etc/delbert/ca.pem, headers: "{{ api_headers | default({}) }}" }
+  tasks:
+    - name: Log in to the Core
+      ansible.builtin.include_tasks: ../tasks/login.yml
+
+    # The first cycle installs nginx and MySQL: give it a few minutes.
+    - name: Every agent reports as compliant
+      ansible.builtin.uri: { url: "{{ core_url }}/v1/tenants/{{ lab_tenant }}/agents" }
+      register: agents
+      until: >-
+        (agents.json | selectattr('compliant', 'equalto', true) | map(attribute='name') | sort)
+        == (groups['agents'] | sort)
+      retries: 60
+      delay: 5
+
+    - name: The proxy is connected
+      ansible.builtin.uri: { url: "{{ core_url }}/v1/proxies" }
+      register: proxies
+      failed_when: not (proxies.json | selectattr('name', 'equalto', lab_site) | map(attribute='enrolled') | first)
+
+    - name: The audit trail is intact
+      ansible.builtin.uri: { url: "{{ core_url }}/v1/audit/verify" }
+      register: chain
+      failed_when: chain.json.first_bad is not none or chain.json.first_bad_anchor is not none
+
+    - name: What the Core knows
+      ansible.builtin.debug:
+        msg: >-
+          {{ item.name }}: groups {{ item.groups | join(',') }}, version {{ item.reported_version }},
+          compliant {{ item.compliant }}, {{ item.facts.distribution }} {{ item.facts.os_version }},
+          through {{ item.proxy | default('the Core', true) }}
+      loop: "{{ agents.json }}"
+      loop_control: { label: "{{ item.name }}" }
+
+- name: The services answer
+  hosts: agents
+  gather_facts: false
+  tasks:
+    - name: Web server
+      when: delbert_group == 'web'
+      block:
+        - name: The page comes from the template
+          ansible.builtin.uri: { url: http://127.0.0.1/, return_content: true }
+          register: page
+          failed_when: "'served by ' ~ inventory_hostname not in page.content"
+
+        - name: Damage the page by hand
+          ansible.builtin.copy: { content: "tampered\n", dest: /srv/lab/index.html, mode: "0644" }
+          changed_when: false
+
+        - name: Delbert repairs it
+          ansible.builtin.uri: { url: http://127.0.0.1/, return_content: true }
+          register: repaired
+          until: "'served by ' ~ inventory_hostname in repaired.content"
+          retries: "{{ (lab_agent_interval | int // 5) + 12 }}"
+          delay: 5
+
+    - name: Database server
+      when: delbert_group == 'db'
+      block:
+        - name: The application logs in with the secret from Delbert
+          ansible.builtin.command: mysql --host=127.0.0.1 --user=shop --batch --skip-column-names shop -e "SELECT count(*) FROM products"
+          environment: { MYSQL_PWD: "{{ shop_db_password }}" }
+          register: products
+          changed_when: false
+          failed_when: products.rc != 0 or products.stdout | int < 1
+
+- name: Where to look
+  hosts: core
+  gather_facts: false
+  tasks:
+    - name: Addresses
+      ansible.builtin.debug:
+        msg:
+          - "Web UI     : http://{{ core_fqdn }}:3000"
+          - "API docs   : {{ core_url }}/swagger-ui/"
+          - "Login      : admin, password in {{ lab_credentials }}/admin"
+          - "CA         : {{ lab_credentials }}/ca.pem"

@@ -1,0 +1,17 @@
+# The lab on the systemd containers of containers/compose.yaml. docs/LAB.md
+all:
+  vars:
+    ansible_host: 127.0.0.1
+    ansible_user: root
+    ansible_ssh_private_key_file: "{{ inventory_dir }}/containers/ssh/id_lab"
+  children:
+    core:
+      hosts:
+        core01: { ansible_port: 2210, lab_ip: 192.168.99.10 }
+    proxy:
+      hosts:
+        proxy01: { ansible_port: 2220, lab_ip: 192.168.99.20 }
+    agents:
+      hosts:
+        web01: { ansible_port: 2231, lab_ip: 192.168.99.31, delbert_group: web, delbert_via_proxy: false }
+        db01: { ansible_port: 2232, lab_ip: 192.168.99.32, delbert_group: db, delbert_via_proxy: true }
