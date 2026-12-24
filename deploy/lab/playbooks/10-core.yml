@@ -97,8 +97,7 @@
         core_first_start: "{{ users.rc != 0 or users.stdout == '0' }}"
 
     # Owner = migrations; runtime role = cannot rewrite the audit trail (docs/install.md).
-    # The first start needs CREATEROLE (migration 0005 creates delbert_app if missing); it is taken
-    # back below. The statements go through stdin, so no password shows up in the process list.
+    # The statements go through stdin, so no password shows up in the process list.
     - name: Roles of PostgreSQL
       ansible.builtin.command:
         argv: [runuser, -u, postgres, --, psql, -X, -q, -v, ON_ERROR_STOP=1]
@@ -108,7 +107,7 @@
             IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'delbert_app') THEN CREATE ROLE delbert_app NOLOGIN; END IF;
             IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'delbert_rt') THEN CREATE ROLE delbert_rt LOGIN IN ROLE delbert_app; END IF;
           END $$;
-          ALTER ROLE delbert {{ 'CREATEROLE' if core_first_start else 'NOCREATEROLE' }} PASSWORD '{{ pg_owner_password }}';
+          ALTER ROLE delbert PASSWORD '{{ pg_owner_password }}';
           ALTER ROLE delbert_rt PASSWORD '{{ pg_runtime_password }}';
       changed_when: false
       no_log: true
@@ -147,12 +146,6 @@
       until: health.status == 200
       retries: 30
       delay: 2
-
-    - name: The schema owner needs no more than its schema from now on
-      ansible.builtin.command:
-        argv: [runuser, -u, postgres, --, psql, -X, -q, -c, ALTER ROLE delbert NOCREATEROLE]
-      when: core_first_start
-      changed_when: true
 
     # The running process has read it: nobody needs it on disk any more.
     - name: Forget the bootstrap password

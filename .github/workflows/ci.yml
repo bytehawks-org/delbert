@@ -191,3 +191,45 @@ jobs:
           docker save localhost/delbert-core:ci localhost/delbert-web:ci | sudo k3s ctr images import -
       - name: Install the chart, enroll an agent, upgrade
         run: deploy/helm/test-on-k3s.sh localhost ci target/x86_64-unknown-linux-musl/release/delbert-pki target/x86_64-unknown-linux-musl/release/delbert-agent
+
+  # The complete stack of docs/LAB.md on systemd containers: packages, Core, proxy, two agents with
+  # nginx and MySQL, then a second run that must change nothing.
+  lab:
+    runs-on: ubuntu-24.04
+    needs: [rust, web]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tools (zig as the cross linker, nfpm, Ansible)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet cargo-zigbuild ziglang ansible-core
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.1
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          rustup target add x86_64-unknown-linux-musl
+      - run: deploy/lab/build.sh --native
+      - name: Machines
+        working-directory: deploy/lab/containers
+        run: |
+          mkdir -p ssh && ssh-keygen -q -t ed25519 -N '' -f ssh/id_lab
+          docker compose up -d --build
+      - name: Install and verify
+        working-directory: deploy/lab
+        run: ansible-playbook -i inventory.containers.yml site.yml
+      - name: A second run changes nothing
+        working-directory: deploy/lab
+        run: |
+          ansible-playbook -i inventory.containers.yml site.yml | tee second.log
+          if grep -E 'changed=[1-9]' second.log; then echo "the second run changed something"; exit 1; fi
+      - name: Logs
+        if: failure()
+        working-directory: deploy/lab/containers
+        run: |
+          for m in core01 proxy01 web01 db01; do
+            echo "== $m"
+            docker compose exec -T "$m" journalctl --no-pager -n 60 -u 'delbert-*' -u nats-server || true
+          done

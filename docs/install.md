@@ -158,15 +158,13 @@ The package creates the system user `delbert`, `/etc/delbert/keys` (0750 root:de
 Create the database, the schema owner (runs the migrations) and the runtime login (cannot rewrite the audit trail or policy versions). The roles must exist **before** the Core starts:
 
 ```sql
-CREATE ROLE delbert LOGIN CREATEROLE PASSWORD '<owner password>';   -- CREATEROLE: first start only
+CREATE ROLE delbert LOGIN PASSWORD '<owner password>';
 CREATE DATABASE delbert OWNER delbert;
 CREATE ROLE delbert_app NOLOGIN;
 CREATE ROLE delbert_rt LOGIN PASSWORD '<runtime password>' IN ROLE delbert_app;
--- after the first successful start of the Core:
-ALTER ROLE delbert NOCREATEROLE;
 ```
 
-Without `CREATEROLE` the first start stops at migration 5 with "permission denied to create role", even though `delbert_app` exists. The bundled PostgreSQL of the container and Helm installs is not affected (its owner is a superuser).
+No role needs `CREATEROLE` or `SUPERUSER`: `delbert_app` only has to exist before the first start.
 
 The Core takes `DATABASE_URL` (the runtime role) and `DATABASE_MIGRATE_URL` (the owner, used only at start). Use TLS to the database (`?sslmode=verify-full`) outside a trusted network. Schema changes only ever come from the migrations in the Core.
 
@@ -363,7 +361,7 @@ State on 2026-11-15. "CI" means the workflow on `main` (run 19, all jobs green);
 | Agent as a systemd service | by hand on systemd 257 (Debian, in a privileged container) with a `.deb` of the same content: `install-agent.sh --package`, `service`, upgrade, removal, remediation with rollback. **Not run:** an RPM host, the download path of `install-agent.sh` (needs a release) |
 | Helm chart | CI: `helm lint`, two `helm template` variants, and a real install on single-node K3s 1.31 (`deploy/helm/test-on-k3s.sh`): every pod ready (Core, NATS, PostgreSQL, web UI), API through the LoadBalancer Service, an agent enrolled from outside the cluster, `helm upgrade` keeping passwords, audit chain and agent. **Not run:** an external PostgreSQL, the web ingress, a multi-node cluster |
 | Windows agent, service, MSI, aliases | CI on Windows Server 2022: unit tests of the portable crates, the smoke test (files, a real service, the agent's own service, the three command names), the MSI installed and removed. **Not run:** an enrollment against a Core, `install-agent.ps1`, Windows 11 |
-| Core, proxy, web UI and agents from the `.deb` packages on systemd | run on 2026-12-24 with the playbook of [LAB.md](LAB.md): Debian 13 and Ubuntu 24.04 as privileged systemd containers. **Not run:** real virtual or physical machines, RPM hosts, arm64 |
+| Core, proxy, web UI and agents from the `.deb` packages on systemd | run on 2026-12-24 with the playbook of [LAB.md](LAB.md): Debian 13 and Ubuntu 24.04, as systemd containers (also in CI) and as virtual machines. **Not run:** physical machines, RPM hosts, arm64 |
 | Package signing | key generator run by hand; CI signs the packages with a throw-away key and verifies them (deb with gpg, rpm with `rpm -K`, then installs without `--nosignature`): **first run pending** |
 | Release workflow | **never run** (no tag pushed); MSI unsigned |
 
@@ -374,7 +372,7 @@ State on 2026-11-15. "CI" means the workflow on `main` (run 19, all jobs green);
 - Policies do not arrive: the agents list shows `effective_version` against `reported_version`; check the agent's journal (Windows: `C:\ProgramData\Delbert\logs\agent.log`) and that NATS is reachable at `nats.public_url`.
 - Every login or agent is refused after a NATS change: the callout issuer public key in NATS must match `nats-issuer.seed` of the Core.
 - "multi-factor authentication is required": administrators must enroll MFA before using the API (`POST /v1/me/mfa/enroll`, or the profile page of the UI).
-- "permission denied to create role" at the Core's first start: [PostgreSQL](#postgresql-when-you-bring-your-own).
+- "permission denied to create role" at the Core's first start: `delbert_app` is missing, see [PostgreSQL](#postgresql-when-you-bring-your-own).
 - Disk usage while building: use `CARGO_INCREMENTAL=0` and a named target volume ([TESTING.md](TESTING.md)).
 
 ## Known limits

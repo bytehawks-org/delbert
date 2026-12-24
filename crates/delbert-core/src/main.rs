@@ -99,7 +99,7 @@ async fn main() -> anyhow::Result<()> {
     // run as the schema owner. The Core itself runs as a least-privilege role.
     let migrate_url = var("DATABASE_MIGRATE_URL").unwrap_or_else(|| database_url.clone());
     let migrator = PgPoolOptions::new().max_connections(1).connect(&migrate_url).await.context("connecting to the database for migrations")?;
-    sqlx::migrate!().run(&migrator).await?;
+    delbert_core::migrate::run(&migrator).await?;
     migrator.close().await;
 
     let pool = PgPoolOptions::new().max_connections(5).connect(&database_url).await?;

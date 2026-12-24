@@ -12,6 +12,7 @@ pub mod blobs;
 pub mod audit_api;
 pub mod auth;
 pub mod deliveries;
+pub mod migrate;
 pub mod openapi;
 pub mod overview;
 pub mod proxies;

@@ -14,5 +14,5 @@ spec:
     - id: operators
       group: { name: operators, gid: 1800 }
     - id: operator
-      user: { name: labop, uid: 1800, group: operators, shell: /bin/bash, comment: "Lab operator" }
+      user: { name: labop, uid: 1800, group: operators, shell: /bin/bash, comment: "Lab operator", create_home: true }
       depends_on: [operators]

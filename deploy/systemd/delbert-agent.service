@@ -22,7 +22,8 @@ StateDirectoryMode=0700
 # The agent needs to write most of the filesystem, so the sandbox is deliberately light.
 NoNewPrivileges=false
 PrivateTmp=true
-ProtectHome=read-only
+# ProtectHome is not set: policies create home directories and deliver files into them
+# (create_home, ~/.ssh/authorized_keys), and whoever writes /etc as root gains nothing from it.
 ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictRealtime=true

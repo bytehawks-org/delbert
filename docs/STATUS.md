@@ -2,7 +2,7 @@
 
 Snapshot for whoever continues the work (updated 2026-12-24). Design lives in [ABSTRACT.md](ABSTRACT.md); this file says what exists, how to run it and what to watch out for.
 
-**2026-12-24:** first full installation from the packages (Core, proxy, two agents: [LAB.md](LAB.md)) and a review of the project. Read [REVIEW.md](REVIEW.md) first: it lists open problems that the assessment below does not know, for instance the first start on your own PostgreSQL.
+**2026-12-24:** first full installation from the packages (Core, proxy, two agents: [LAB.md](LAB.md)) and a review of the project. Read [REVIEW.md](REVIEW.md) first: it lists what was found, what was fixed the same day and what is open.
 
 ## What exists
 

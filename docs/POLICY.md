@@ -199,7 +199,6 @@ The aliases are symlinks to `delbert-agent` (deb/rpm, the container image, the `
 - **No password is ever set:** a new account is locked for password login. Give access with keys (`copy` to `~/.ssh/authorized_keys`) or `sudo` rules delivered as files.
 - **`root`, uid 0 and gid 0 are refused** by validation: no policy can create a second superuser or change the first.
 - Only what is declared is compared and changed (`uid`, primary `group`, `shell`, `home`, `comment`). `groups` is **additive**: the user is added to the listed groups, other memberships are left alone. `system` and `create_home` matter only when the account is created; changing `home` later does not move the directory.
-- **Files under `/home` and the packaged service:** `delbert-agent.service` has `ProtectHome=read-only`, so `create_home: true` and files such as `~/.ssh/authorized_keys` fail there (seen on 2026-12-24: `useradd` exits with 12 and leaves the account without its directory). Until the unit changes, allow it on the hosts that need it: [INSTALL-LINUX.md](INSTALL-LINUX.md) "Policies that write under /home".
 - `state: absent` runs `userdel` / `groupdel`: the home directory and the user's files stay where they are, nothing is deleted by inference.
 - The primary group must exist before the user: declare it and use `depends_on`.
 - Not on Windows.

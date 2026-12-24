@@ -5,11 +5,14 @@
 -- alter or delete audit events or policy versions, so a compromised Core
 -- cannot rewrite history.
 
--- Creating a role is not safe against a concurrent creation by another database of the same
--- cluster (a check-then-create races), so create and tolerate "already exists".
+-- The check comes first because PostgreSQL wants CREATEROLE even to say "already exists": with it,
+-- an owner whose administrator created the role beforehand (docs/install.md) needs no privilege.
+-- Another database of the same cluster may create the role in between, hence the exception.
 DO $$
 BEGIN
-    CREATE ROLE delbert_app NOLOGIN;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'delbert_app') THEN
+        CREATE ROLE delbert_app NOLOGIN;
+    END IF;
 EXCEPTION WHEN duplicate_object OR unique_violation THEN
     NULL;
 END

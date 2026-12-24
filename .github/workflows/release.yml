@@ -1,7 +1,7 @@
 # Publishes a release when a tag `vX.Y.Z` is pushed (docs/install.md "Releases"):
 #   - container images on ghcr.io (signed with cosign, with SBOM and provenance attestations)
 #   - the Helm chart as an OCI artifact (oci://ghcr.io/<owner>/charts/delbert)
-#   - deb/rpm packages and static binaries for amd64 and arm64, the Windows MSI and zip,
+#   - deb/rpm packages and static binaries for amd64 and arm64, the web UI archive, the Windows MSI and zip,
 #     the install scripts, the single-host container bundle and SHA256SUMS on the GitHub release
 # The tag must match the workspace version in Cargo.toml.
 name: release
@@ -81,6 +81,11 @@ jobs:
           MAINTAINER: ${{ vars.PACKAGE_MAINTAINER }}
           SIGNING_KEY_FILE: ${{ runner.temp }}/signing/delbert-signing-key.private.asc
           NFPM_PASSPHRASE: ${{ secrets.PACKAGE_SIGNING_PASSPHRASE }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Archive of the web UI (hosts without containers)
+        run: packaging/build-web.sh "${{ needs.version.outputs.version }}" dist
       - name: Install the amd64 packages (signatures verified), publish the public key
         run: |
           packaging/test-packages.sh dist docker "$RUNNER_TEMP/signing/delbert-signing-key.asc"
@@ -192,6 +197,8 @@ jobs:
         run: |
           version="${{ needs.version.outputs.version }}"
           cp packaging/install-agent.sh packaging/windows/install-agent.ps1 dist/
+          cp deploy/systemd/delbert-web.service deploy/systemd/web.env.example dist/
+          cp deploy/systemd/site-nats-certs.sh deploy/systemd/delbert-proxy-nats-certs.conf dist/
           # The single-host bundle installs the images of this release by default.
           mkdir -p bundle/delbert
           cp deploy/container/compose.yaml deploy/container/nats.conf deploy/container/postgres-init.sh deploy/container/install.sh bundle/delbert/
