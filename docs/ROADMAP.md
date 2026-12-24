@@ -188,7 +188,7 @@ Status per functional area, from [SCOPE.md](SCOPE.md) and [DESIDERATA.md](DESIDE
 | External providers: PKCS#11 (Thales Luna, Utimaco, CloudHSM, SoftHSM2 for tests) | to-do | 2026-10-24 |
 | External providers: AWS KMS/Secrets Manager, Azure Key Vault/Managed HSM, Google Cloud KMS/Secret Manager | to-do | 2026-10-24 |
 | Lab: Ansible playbook for a complete test stack ([LAB.md](LAB.md)); not run on real machines, not in CI | partial | 2026-12-24 |
-| Dependencies: vulnerable crates and npm packages, `audit` workflow red, `npm audit` in CI ([REVIEW.md](REVIEW.md) 1, 2) | to-do | 2026-12-24 |
+| Dependencies: compatible updates done; `curve25519-dalek` and `libsqlite3-sys` keep the `audit` workflow red, `npm audit` in CI ([REVIEW.md](REVIEW.md) 1, 2) | partial | 2026-12-24 |
 | Core: first start on an external PostgreSQL without `CREATEROLE` ([REVIEW.md](REVIEW.md) 3) | to-do | 2026-12-24 |
 | Agent unit: `ProtectHome=read-only` against `create_home` and files under `/home` ([REVIEW.md](REVIEW.md) 4) | to-do | 2026-12-24 |
 | Certificates of the Core and NATS: warning before expiry, assisted renewal | to-do | 2026-12-24 |

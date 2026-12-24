@@ -31,7 +31,7 @@ Added by the review of 2026-12-24 ([REVIEW.md](REVIEW.md)), to do **before 0.5**
 
 | # | Step | Size | Done when |
 |---|------|------|-----------|
-| 0.6 | Update the vulnerable crates and npm packages; `npm audit` in CI | S-M | `audit` green on `main` |
+| 0.6 | **Mostly done 2026-12-24.** Left: `ed25519-dalek` 3 and `sqlx` 0.9 (or accept the two advisories), `npm audit` in CI | S-M | `audit` green on `main` |
 | 0.7 | Migration 5 without `CREATEROLE` when `delbert_app` exists (it changes an applied migration: plan the checksum) | S | first start with the roles of [install.md](install.md) and no `CREATEROLE` |
 | 0.8 | Decide `ProtectHome` in the agent unit | S | `create_home: true` works from the package, or is refused with a clear message |
 | 0.9 | Web archive in the release workflow; the lab in CI | M | a green job that runs `deploy/lab/site.yml` |

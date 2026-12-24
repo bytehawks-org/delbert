@@ -44,8 +44,8 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio",
 sha2 = "0.10"
 tempfile = "3"
 thiserror = "2"
-utoipa = "5"
-utoipa-swagger-ui = { version = "9", features = ["axum", "vendored"] }
+utoipa = "6"
+utoipa-swagger-ui = { version = "10", features = ["axum", "vendored"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "process"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

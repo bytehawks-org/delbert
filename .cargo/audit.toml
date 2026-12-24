@@ -4,12 +4,6 @@
 
 [advisories]
 ignore = [
-    # zip 3.0.0: only a *build* dependency of utoipa-swagger-ui, which unpacks the Swagger UI
-    # archive bundled with that crate while compiling. Delbert never extracts a ZIP at runtime.
-    # Fix: utoipa-swagger-ui built against zip >= 9.
-    "RUSTSEC-2026-0367",
-    "RUSTSEC-2026-0368",
-    "RUSTSEC-2026-0369",
     # quick-xml 0.38.4 via object_store (S3 artifact store): parses XML answers of the S3 service the
     # operator configured; the risk is a hostile or compromised S3 endpoint exhausting memory/CPU.
     # Fix: object_store release using quick-xml >= 0.41.
