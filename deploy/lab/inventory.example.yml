@@ -1,0 +1,23 @@
+# The lab on four machines (virtual or physical). Copy it to inventory.yml and change the
+# addresses, the user and the names. docs/LAB.md
+#
+#   core01   Debian 13            Core, PostgreSQL 17, NATS, web UI
+#   proxy01  Debian 13            branch-office proxy and the NATS of the site
+#   web01    Debian 13 / Ubuntu   agent, group "web": nginx
+#   db01     Ubuntu 24.04         agent, group "db": MySQL (Debian: MariaDB)
+all:
+  vars:
+    ansible_user: admin          # an account with SSH key and sudo
+    ansible_become: true
+  children:
+    core:
+      hosts:
+        core01: { ansible_host: 192.168.56.10, lab_ip: 192.168.56.10 }
+    proxy:
+      hosts:
+        proxy01: { ansible_host: 192.168.56.20, lab_ip: 192.168.56.20 }
+    agents:
+      hosts:
+        # delbert_via_proxy: false = the agent talks to the Core, true = only to the site's proxy.
+        web01: { ansible_host: 192.168.56.31, lab_ip: 192.168.56.31, delbert_group: web, delbert_via_proxy: false }
+        db01: { ansible_host: 192.168.56.32, lab_ip: 192.168.56.32, delbert_group: db, delbert_via_proxy: true }

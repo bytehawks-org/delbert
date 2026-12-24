@@ -1,0 +1,37 @@
+# Settings of the lab (docs/LAB.md "Settings"). Override them with -e or in the inventory.
+
+# What packaging/build-packages.sh and deploy/lab/build.sh wrote (or the files of a release).
+delbert_version: "0.1.0"
+delbert_dist: "{{ lab_dir }}/../../dist"
+
+# deploy/lab, whichever playbook runs.
+lab_dir: "{{ playbook_dir | regex_replace('/playbooks$', '') }}"
+
+# Names in the certificates. The playbook writes them to /etc/hosts of the lab machines.
+lab_domain: lab.example.com
+core_fqdn: "core.{{ lab_domain }}"
+proxy_fqdn: "proxy.{{ lab_domain }}"
+core_url: "https://{{ core_fqdn }}:8443"
+proxy_url: "https://{{ proxy_fqdn }}:8443"
+
+lab_tenant: lab
+lab_site: branch-a
+
+# The web UI needs Node.js 20.9 or later on core01 (Debian 13 has it) and the web archive.
+lab_web_enabled: true
+
+# Lab only: production keeps "admins" (docs/install.md "Hardening checklist").
+lab_mfa_required: none
+# How often an agent re-checks without a notification (production default: 300).
+lab_agent_interval: 30
+
+# Generated on the first run, kept in credentials/ (git-ignored). One file per secret.
+lab_credentials: "{{ lab_dir }}/credentials"
+lab_password: "length=32 chars=ascii_letters,digits"
+admin_password: "{{ lookup('ansible.builtin.password', lab_credentials ~ '/admin ' ~ lab_password) }}"
+pg_owner_password: "{{ lookup('ansible.builtin.password', lab_credentials ~ '/pg_owner ' ~ lab_password) }}"
+pg_runtime_password: "{{ lookup('ansible.builtin.password', lab_credentials ~ '/pg_runtime ' ~ lab_password) }}"
+nats_auth_password: "{{ lookup('ansible.builtin.password', lab_credentials ~ '/nats_auth ' ~ lab_password) }}"
+site_nats_auth_password: "{{ lookup('ansible.builtin.password', lab_credentials ~ '/site_nats_auth ' ~ lab_password) }}"
+shop_db_password: "{{ lookup('ansible.builtin.password', lab_credentials ~ '/shop_db ' ~ lab_password) }}"
+web_session_secret: "{{ lookup('ansible.builtin.password', lab_credentials ~ '/web_session length=43 chars=ascii_letters,digits') }}"

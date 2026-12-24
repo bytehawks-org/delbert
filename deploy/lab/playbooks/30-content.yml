@@ -1,0 +1,82 @@
+# Stage 3: what the agents will apply. Everything here goes through the public API, exactly as
+# the web UI or a pipeline would do it: tenant, secret, variables, artifacts, policies.
+- name: Tenant, secret, variables, artifacts and policies
+  hosts: core
+  gather_facts: false
+  vars:
+    api: "{{ core_url }}/v1/tenants/{{ lab_tenant }}"
+    content: "{{ lab_dir }}/content"
+    policies: [baseline, nginx, mysql]
+    artifacts: [index.html.j2, nginx-site.conf.j2, shop-db.sql.j2, shop-db.sh]
+  module_defaults:
+    ansible.builtin.uri:
+      ca_path: /etc/delbert/ca.pem
+      headers: "{{ api_headers | default({}) }}"
+      body_format: json
+
+  tasks:
+    - name: Log in to the Core
+      ansible.builtin.include_tasks: ../tasks/login.yml
+
+    - name: Tenant
+      ansible.builtin.uri:
+        url: "{{ core_url }}/v1/tenants"
+        method: POST
+        body: { name: "{{ lab_tenant }}" }
+        status_code: [201, 409]        # 409: it exists
+      register: tenant
+      changed_when: tenant.status == 201
+
+    - name: List the secrets (names only, the values never come back)
+      ansible.builtin.uri: { url: "{{ api }}/secrets" }
+      register: secrets
+
+    - name: Secret, the password of the application's database user
+      ansible.builtin.uri:
+        url: "{{ api }}/secrets/shop_db_password"
+        method: PUT
+        body: { value: "{{ shop_db_password }}" }
+        status_code: 204
+      when: "'shop_db_password' not in (secrets.json | map(attribute='name'))"
+      changed_when: true
+      no_log: true
+
+    - name: Variables of the group web
+      ansible.builtin.uri:
+        url: "{{ api }}/variables/site_title?scope=group&target=web"
+        method: PUT
+        body: { value: "Delbert lab" }
+        status_code: [200, 201]
+      register: variable
+      changed_when: variable.status == 201
+
+    - name: Artifacts (the same content again is a no-op)
+      ansible.builtin.uri:
+        url: "{{ api }}/artifacts/{{ item }}"
+        method: PUT
+        body_format: raw
+        headers: "{{ api_headers | combine({'Content-Type': 'application/octet-stream'}) }}"
+        body: "{{ lookup('ansible.builtin.file', content ~ '/artifacts/' ~ item, rstrip=false) }}"
+        status_code: [200, 201]
+      loop: "{{ artifacts }}"
+      register: uploads
+      changed_when: uploads.status == 201
+
+    - name: Read the live policies
+      ansible.builtin.uri: { url: "{{ api }}/policies/{{ item }}", status_code: [200, 404] }
+      loop: "{{ policies }}"
+      register: live
+
+    # An upload always creates a version, so only what differs is sent.
+    - name: Policies
+      ansible.builtin.uri:
+        url: "{{ api }}/policies"
+        method: POST
+        body: { yaml: "{{ wanted }}" }
+        status_code: 201
+      vars:
+        wanted: "{{ lookup('ansible.builtin.file', content ~ '/policies/' ~ item.item ~ '.yaml', rstrip=false) }}"
+      loop: "{{ live.results }}"
+      loop_control: { label: "{{ item.item }}" }
+      when: item.status == 404 or item.json.yaml != wanted
+      changed_when: true

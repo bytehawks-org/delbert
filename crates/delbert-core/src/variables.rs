@@ -298,7 +298,7 @@ pub async fn delete_variable(State(st): State<AppState>, Authn(user): Authn, Pat
     responses((status = 200, body = Vec<VariableOut>)))]
 pub async fn list_global(State(st): State<AppState>, Authn(user): Authn) -> ApiResult<Json<Vec<VariableOut>>> {
     user.require_global("globals:read")?;
-    let rows: Vec<Row> = sqlx::query_as(&format!("SELECT {COLUMNS} FROM variables WHERE scope = 'global' ORDER BY name")).fetch_all(&st.pool).await?;
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM variables WHERE scope = 'global' ORDER BY name"))).fetch_all(&st.pool).await?;
     Ok(Json(rows.into_iter().map(out).collect()))
 }
 
@@ -307,10 +307,10 @@ pub async fn list_global(State(st): State<AppState>, Authn(user): Authn) -> ApiR
     responses((status = 200, description = "The tenant's own variables (tenant, group and agent level) and the inherited global ones", body = Vec<VariableOut>), (status = 404)))]
 pub async fn list_variables(State(st): State<AppState>, Authn(user): Authn, Path(tenant): Path<String>) -> ApiResult<Json<Vec<VariableOut>>> {
     let tid = user.tenant(&st.pool, &tenant, "policies:read").await?;
-    let rows: Vec<Row> = sqlx::query_as(&format!(
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM variables WHERE scope = 'global' OR tenant_id = $1 \
          ORDER BY CASE scope WHEN 'global' THEN 0 WHEN 'tenant' THEN 1 WHEN 'group' THEN 2 ELSE 3 END, target, name"
-    ))
+    )))
     .bind(tid)
     .fetch_all(&st.pool)
     .await?;

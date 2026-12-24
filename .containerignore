@@ -6,3 +6,4 @@ web/node_modules
 web/.next
 web/test-results
 web/playwright-report
+/dist

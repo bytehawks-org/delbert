@@ -1,0 +1,34 @@
+# Written by the lab playbook from deploy/systemd/core.toml.example.
+[server]
+bind = "0.0.0.0:8443"
+tls_cert_file = "/etc/delbert/keys/core.pem"
+tls_key_file = "/etc/delbert/keys/core.key"
+api_docs = true                       # lab: Swagger UI at {{ core_url }}/swagger-ui/
+public_url = "{{ core_url }}"
+
+[nats]
+url = "tls://{{ core_fqdn }}:4222"
+ca_file = "/etc/delbert/keys/ca.pem"
+client_cert_file = "/etc/delbert/keys/core-nats.pem"
+client_key_file = "/etc/delbert/keys/core-nats.key"
+issuer_seed_file = "/etc/delbert/keys/nats-issuer.seed"
+public_url = "tls://{{ core_fqdn }}:4222"
+
+[pki]
+ca_cert_file = "/etc/delbert/keys/ca.pem"
+ca_key_file = "/etc/delbert/keys/ca.key"
+secrets_key_file = "/etc/delbert/keys/secrets.key"
+
+[policy]
+signing_key_file = "/etc/delbert/keys/k1.key"
+signing_kid = "k1"
+
+[auth]
+mfa_required = "{{ lab_mfa_required }}"
+
+[artifacts]
+store = "local"
+dir = "/var/lib/delbert-core/artifacts"
+
+[content]
+dir = "/var/lib/delbert-core/content"

@@ -1,0 +1,25 @@
+# NATS of the control plane, written by the lab playbook from deploy/systemd/nats.conf.example.
+port: 4222
+http: "127.0.0.1:8222"
+
+tls {
+  cert_file: "/etc/nats/certs/nats.pem"
+  key_file: "/etc/nats/certs/nats.key"
+  ca_file: "/etc/nats/certs/ca.pem"
+  verify: true
+}
+
+accounts {
+  AUTH { users: [ { user: "auth", password: "{{ nats_auth_password }}" } ] }
+  APP { jetstream: enabled }
+}
+
+jetstream { store_dir: "/var/lib/nats" }
+
+authorization {
+  auth_callout {
+    issuer: "{{ nats_issuer.stdout }}"
+    auth_users: [ auth ]
+    account: AUTH
+  }
+}

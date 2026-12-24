@@ -1,0 +1,19 @@
+# A lab "machine": a distribution with systemd as PID 1 and an SSH server, so that Ansible
+# treats it like a virtual machine (docs/LAB.md "Machines as containers"). Test use only:
+# root logs in with the lab's SSH key and the container runs privileged.
+ARG BASE=docker.io/library/debian:13-slim
+FROM ${BASE}
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      systemd systemd-sysv dbus openssh-server python3 python3-apt ca-certificates curl iproute2 procps \
+ && rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* /etc/machine-id \
+ && systemctl mask systemd-firstboot.service systemd-modules-load.service getty.target console-getty.service systemd-logind.service \
+      systemd-networkd.service systemd-networkd-wait-online.service systemd-resolved.service \
+ && mkdir -p /root/.ssh /etc/systemd/system/ssh.service.d && chmod 0700 /root/.ssh \
+ && printf '[Service]\nExecStartPre=\nExecStartPre=/usr/bin/ssh-keygen -A\nExecStartPre=/usr/sbin/sshd -t\n' >/etc/systemd/system/ssh.service.d/lab.conf \
+ && systemctl disable ssh.socket 2>/dev/null; systemctl enable ssh.service
+# The entry point copies the key, because sshd refuses an authorized_keys it does not own.
+RUN printf '%s\n' '#!/bin/sh' 'set -e' 'install -m 0600 -o root -g root /run-lab/id_lab.pub /root/.ssh/authorized_keys' 'exec /lib/systemd/systemd' >/usr/local/sbin/lab-init \
+ && chmod 0755 /usr/local/sbin/lab-init
+STOPSIGNAL SIGRTMIN+3
+CMD ["/usr/local/sbin/lab-init"]

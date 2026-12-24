@@ -1,0 +1,117 @@
+# Stage 2: the branch office (docs/PROXY.md). The site has its own NATS; the proxy authorizes the
+# agents of the site there and is the only one that talks to the Core.
+- name: Branch-office proxy
+  hosts: proxy
+  gather_facts: true
+  vars:
+    deb_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts.architecture] }}"
+    identity: /var/lib/delbert-proxy/identity
+  handlers:
+    - name: Restart the site's NATS
+      ansible.builtin.systemd_service: { name: nats-server, state: restarted }
+    - name: Restart the proxy
+      ansible.builtin.systemd_service: { name: delbert-proxy, state: restarted, daemon_reload: true }
+
+  tasks:
+    - name: NATS from the distribution
+      ansible.builtin.apt: { name: nats-server, install_recommends: false }
+
+    - name: Copy the proxy package
+      ansible.builtin.copy:
+        src: "{{ delbert_dist }}/delbert-proxy_{{ delbert_version }}_{{ deb_arch }}.deb"
+        dest: /var/cache/delbert/
+        mode: "0644"
+
+    - name: Install the proxy package
+      ansible.builtin.apt: { deb: "/var/cache/delbert/delbert-proxy_{{ delbert_version }}_{{ deb_arch }}.deb" }
+
+    - name: CA certificate
+      ansible.builtin.copy: { src: "{{ lab_credentials }}/ca.pem", dest: /etc/delbert/ca.pem, mode: "0644" }
+
+    # --- enrollment, once -----------------------------------------------------------------------------
+    - name: Look for the identity of the proxy
+      ansible.builtin.stat: { path: "{{ identity }}/meta.json" }
+      register: proxy_identity
+
+    - name: Enroll the proxy
+      when: not proxy_identity.stat.exists
+      block:
+        - name: Log in to the Core
+          ansible.builtin.include_tasks: ../tasks/login.yml
+
+        # A site created by an interrupted run has a key nobody knows any more: start over.
+        - name: Remove an earlier, never enrolled site
+          ansible.builtin.uri:
+            url: "{{ core_url }}/v1/proxies/{{ lab_site }}"
+            method: DELETE
+            ca_path: /etc/delbert/ca.pem
+            headers: "{{ api_headers }}"
+            status_code: [204, 404]
+          register: removed
+          changed_when: removed.status == 204
+
+        - name: Create the site and its one-time key
+          ansible.builtin.uri:
+            url: "{{ core_url }}/v1/proxies"
+            method: POST
+            ca_path: /etc/delbert/ca.pem
+            headers: "{{ api_headers }}"
+            body_format: json
+            body: { name: "{{ lab_site }}", dns_names: ["{{ proxy_fqdn }}"] }
+            status_code: 201
+          register: site
+          changed_when: true
+          no_log: true
+
+        - name: Enroll
+          ansible.builtin.command: runuser -u delbert-proxy -- delbert-proxy enroll
+          environment:
+            DELBERT_CORE_URL: "{{ core_url }}"
+            DELBERT_CA_FILE: /etc/delbert/ca.pem
+            DELBERT_SITE: "{{ lab_site }}"
+            DELBERT_ENROLL_PSK: "{{ site.json.key }}"
+          changed_when: true
+
+    # --- the site's NATS ------------------------------------------------------------------------------
+    - name: Directory of the NATS configuration
+      ansible.builtin.file: { path: /etc/nats, state: directory, owner: root, group: nats, mode: "0750" }
+
+    - name: Script that hands the proxy's certificate to NATS, also after a renewal
+      ansible.builtin.copy: { src: "{{ lab_dir }}/../systemd/site-nats-certs.sh", dest: /usr/local/sbin/delbert-site-nats-certs, mode: "0755" }
+
+    - name: Directory of the drop-in
+      ansible.builtin.file: { path: /etc/systemd/system/delbert-proxy.service.d, state: directory, mode: "0755" }
+
+    - name: Run it before every start of the proxy
+      ansible.builtin.copy:
+        src: "{{ lab_dir }}/../systemd/delbert-proxy-nats-certs.conf"
+        dest: /etc/systemd/system/delbert-proxy.service.d/nats-certs.conf
+        mode: "0644"
+      notify: Restart the proxy
+
+    - name: Certificate of the site's NATS
+      ansible.builtin.command: { cmd: /usr/local/sbin/delbert-site-nats-certs, creates: /etc/nats/certs/key.pem }
+
+    - name: Read the public key of the site's authorization callout
+      ansible.builtin.command: cat {{ identity }}/local-issuer.pub
+      register: site_issuer
+      changed_when: false
+
+    - name: Configuration of the site's NATS
+      ansible.builtin.template: { src: "{{ lab_dir }}/templates/nats-site.conf.j2", dest: /etc/nats-server.conf, owner: root, group: nats, mode: "0640" }
+      notify: Restart the site's NATS
+
+    # --- the proxy --------------------------------------------------------------------------------------
+    - name: Settings of the proxy
+      ansible.builtin.template: { src: "{{ lab_dir }}/templates/proxy.env.j2", dest: /etc/delbert/proxy.env, owner: root, group: delbert-proxy, mode: "0640" }
+      notify: Restart the proxy
+
+    - name: The site's NATS uses its new configuration before the proxy starts
+      ansible.builtin.meta: flush_handlers
+
+    - name: Start NATS and the proxy
+      ansible.builtin.systemd_service: { name: "{{ item }}", state: started, enabled: true, daemon_reload: true }
+      loop: [nats-server, delbert-proxy]
+
+    - name: Wait for the proxy
+      ansible.builtin.wait_for: { host: "{{ proxy_fqdn }}", port: 8443, timeout: 60 }

@@ -1,0 +1,7 @@
+# Managed by Delbert (policy "nginx").
+server {
+    listen {{ vars.http_port }} default_server;
+    server_name _;
+    root /srv/lab;
+    location / { try_files $uri $uri/ =404; }
+}

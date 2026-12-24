@@ -116,6 +116,7 @@ rm -rf dev settings.conf.j2 q2.yaml
 
 ## Where next
 
+- A bigger playground, with a proxy, nginx and MySQL on machines with systemd: [LAB.md](LAB.md).
 - Real deployment on Kubernetes/K3s, hosts with systemd, a branch-office proxy, backups: [install.md](install.md).
 - Policy format and verbs: [POLICY.md](POLICY.md). API: [API.md](API.md).
 - Users, roles per tenant, four-eyes approval, MFA, single sign-on: [RBAC.md](RBAC.md), [API.md](API.md).

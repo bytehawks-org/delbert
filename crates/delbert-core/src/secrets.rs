@@ -92,7 +92,7 @@ pub struct SealedCount {
 }
 
 async fn sealed_rows(st: &AppState, table: &str, key: &str, col: &str) -> ApiResult<Vec<(String, Vec<u8>)>> {
-    Ok(sqlx::query_as(&format!("SELECT {key}, {col} FROM {table} WHERE {col} IS NOT NULL")).fetch_all(&st.pool).await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {key}, {col} FROM {table} WHERE {col} IS NOT NULL"))).fetch_all(&st.pool).await?)
 }
 
 #[utoipa::path(get, path = "/v1/secrets/key", tag = "secrets", security(("bearer" = [])), responses((status = 200, body = SecretsKeyStatus), (status = 503)))]
@@ -116,12 +116,12 @@ pub async fn reseal(State(st): State<AppState>, Authn(user): Authn) -> ApiResult
     let mut moved = 0usize;
     for (table, key, col) in SEALED {
         let mut tx = st.pool.begin().await?;
-        for (id, ciphertext) in sqlx::query_as::<_, (String, Vec<u8>)>(&format!("SELECT {key}, {col} FROM {table} WHERE {col} IS NOT NULL FOR UPDATE")).fetch_all(&mut *tx).await? {
+        for (id, ciphertext) in sqlx::query_as::<_, (String, Vec<u8>)>(sqlx::AssertSqlSafe(format!("SELECT {key}, {col} FROM {table} WHERE {col} IS NOT NULL FOR UPDATE"))).fetch_all(&mut *tx).await? {
             if keys.opens_with_current(&ciphertext) {
                 continue;
             }
             let fresh = seal(keys, &open(keys, &ciphertext)?)?;
-            sqlx::query(&format!("UPDATE {table} SET {col} = $2 WHERE ({key}) = $1")).bind(&id).bind(fresh).execute(&mut *tx).await?;
+            sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {table} SET {col} = $2 WHERE ({key}) = $1"))).bind(&id).bind(fresh).execute(&mut *tx).await?;
             moved += 1;
         }
         tx.commit().await?;

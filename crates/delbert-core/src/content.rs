@@ -154,7 +154,7 @@ pub(crate) fn authorize(user: &CurrentUser, permission: &str, tenant: Option<Uui
 }
 
 pub(crate) async fn load(st: &AppState, name: &str) -> ApiResult<Source> {
-    let s: Option<Source> = sqlx::query_as(&format!("SELECT {COLUMNS} FROM content_sources WHERE name = $1")).bind(name).fetch_optional(&st.pool).await?;
+    let s: Option<Source> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM content_sources WHERE name = $1"))).bind(name).fetch_optional(&st.pool).await?;
     s.ok_or_else(|| err(StatusCode::NOT_FOUND, "source not found"))
 }
 
@@ -191,8 +191,8 @@ fn check_location(st: &AppState, kind: &str, tenant_owned: bool, location: &str)
 #[utoipa::path(get, path = "/v1/content/sources", tag = "content", security(("bearer" = [])), responses((status = 200, body = Vec<SourceOut>)))]
 pub async fn list_sources(State(st): State<AppState>, Authn(user): Authn) -> ApiResult<Json<Vec<SourceOut>>> {
     let rows: Vec<Source> = match user.tenants_with("content:read") {
-        None => sqlx::query_as(&format!("SELECT {COLUMNS} FROM content_sources ORDER BY name")).fetch_all(&st.pool).await?,
-        Some(ids) => sqlx::query_as(&format!("SELECT {COLUMNS} FROM content_sources WHERE tenant_id = ANY($1) ORDER BY name")).bind(ids).fetch_all(&st.pool).await?,
+        None => sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM content_sources ORDER BY name"))).fetch_all(&st.pool).await?,
+        Some(ids) => sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM content_sources WHERE tenant_id = ANY($1) ORDER BY name"))).bind(ids).fetch_all(&st.pool).await?,
     };
     let mut out = Vec::new();
     for r in rows {
@@ -965,9 +965,9 @@ pub async fn sync_now(State(st): State<AppState>, Authn(user): Authn, Path(name)
 pub async fn poller(st: AppState) {
     loop {
         tokio::time::sleep(Duration::from_secs(15)).await;
-        let due: Result<Vec<Source>, _> = sqlx::query_as(&format!(
+        let due: Result<Vec<Source>, _> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM content_sources WHERE enabled AND poll_secs IS NOT NULL AND (last_sync_at IS NULL OR last_sync_at + make_interval(secs => poll_secs) < now())"
-        ))
+        )))
         .fetch_all(&st.pool)
         .await;
         for s in due.unwrap_or_default() {

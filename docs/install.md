@@ -4,6 +4,16 @@ How to run Delbert for real: the control plane (Core, PostgreSQL, NATS, web UI),
 
 **State of the project:** unreleased (v0.x). The installers below exist in this repository, are exercised by CI on every push, and a release workflow publishes them when a tag `vX.Y.Z` is pushed ([Releases](#releases)); **no release has been published yet**, so until the first tag you build the artifacts yourself ([Building](#building-the-artifacts-yourself)). What was run for real is listed in [How far the installers are verified](#how-far-the-installers-are-verified). Read the "Known limits" at the end before relying on it.
 
+## Step-by-step guides
+
+This page is the reference (what each part is, backup, upgrades, releases, limits). To install, follow one of these from top to bottom:
+
+| Guide | For |
+|-------|-----|
+| [INSTALL-CONTAINERS.md](INSTALL-CONTAINERS.md) | Podman or Docker on one host; Kubernetes / K3s with Helm; the Operator |
+| [INSTALL-LINUX.md](INSTALL-LINUX.md) | virtual or physical Linux machines with systemd: Core, web UI, proxy, agents |
+| [LAB.md](LAB.md) | an Ansible playbook that builds a complete test stack: Core, proxy, two agents with nginx and MySQL |
+
 ## Pick your path
 
 | You have | Control plane | Agents |
@@ -121,7 +131,7 @@ Upgrade: `helm upgrade delbert oci://... --version <new> -n delbert --reuse-valu
 
 ### C. Linux packages (no containers)
 
-`delbert-core`, `delbert-tools`, `delbert-agent` and `delbert-proxy` are published as `.deb` and `.rpm` for amd64 and arm64. The binaries are static (musl), so the same package installs on any distribution of that architecture; systemd is expected. PostgreSQL 17 and `nats-server` (2.10+) come from your distribution or their vendors. The web UI is a container image only.
+`delbert-core`, `delbert-tools`, `delbert-agent` and `delbert-proxy` are published as `.deb` and `.rpm` for amd64 and arm64. The binaries are static (musl), so the same package installs on any distribution of that architecture; systemd is expected. PostgreSQL 17 and `nats-server` (2.10+) come from your distribution or their vendors. The web UI has no package: container image, or an archive with a systemd unit ([INSTALL-LINUX.md](INSTALL-LINUX.md)).
 
 ```sh
 # Debian / Ubuntu                                        # RHEL / Fedora / SUSE (unsigned packages: see below)
@@ -141,18 +151,22 @@ sudo systemctl enable --now delbert-core
 
 The packages are signed ([Signing the packages](#signing-the-packages)). Import the key of the release once, then `rpm` verifies every package by itself: `sudo rpm --import delbert-signing-key.asc` (drop `--nosignature` from the commands here). Without the key, recent `rpm` (Fedora 43 and later) refuses a package with "does not verify" unless `--nosignature` is given; in that case check the file against `SHA256SUMS` first. `install-agent.sh` imports the key and verifies.
 
-The package creates the system user `delbert`, `/etc/delbert/keys` (0750 root:delbert), `/var/lib/delbert-core` and a hardened unit (`delbert-core.service`: no privileges, read-only system). The NATS server's user must be able to read `nats.pem`, `nats.key` and `ca.pem` (copy them to its own directory or add it to a group that can). Upgrades (`dpkg -i` / `rpm -U`) restart a running service and never replace `core.toml` / `core.env`. Removing the package stops and disables the service and keeps keys and data.
+The package creates the system user `delbert`, `/etc/delbert/keys` (0750 root:delbert), `/var/lib/delbert-core` and a hardened unit (`delbert-core.service`: no privileges, read-only system). The NATS server's user must be able to read `nats.pem`, `nats.key` and `ca.pem`: copy those three files to its own directory. Do not add it to the group `delbert`, which can read the CA key. Upgrades (`dpkg -i` / `rpm -U`) restart a running service and never replace `core.toml` / `core.env`. Removing the package stops and disables the service and keeps keys and data.
 
 ### PostgreSQL, when you bring your own
 
 Create the database, the schema owner (runs the migrations) and the runtime login (cannot rewrite the audit trail or policy versions). The roles must exist **before** the Core starts:
 
 ```sql
-CREATE ROLE delbert LOGIN PASSWORD '<owner password>';
+CREATE ROLE delbert LOGIN CREATEROLE PASSWORD '<owner password>';   -- CREATEROLE: first start only
 CREATE DATABASE delbert OWNER delbert;
 CREATE ROLE delbert_app NOLOGIN;
 CREATE ROLE delbert_rt LOGIN PASSWORD '<runtime password>' IN ROLE delbert_app;
+-- after the first successful start of the Core:
+ALTER ROLE delbert NOCREATEROLE;
 ```
+
+Without `CREATEROLE` the first start stops at migration 5 with "permission denied to create role", even though `delbert_app` exists. The bundled PostgreSQL of the container and Helm installs is not affected (its owner is a superuser).
 
 The Core takes `DATABASE_URL` (the runtime role) and `DATABASE_MIGRATE_URL` (the owner, used only at start). Use TLS to the database (`?sslmode=verify-full`) outside a trusted network. Schema changes only ever come from the migrations in the Core.
 
@@ -222,7 +236,7 @@ For sites whose hosts must not reach the Core. The proxy has its own NATS at the
 sudo dpkg -i delbert-proxy_*.deb                                   # creates the user delbert-proxy and /var/lib/delbert-proxy
 # one-time key from the Core: POST /v1/proxies (site name, DNS names of the proxy)
 sudo -u delbert-proxy delbert-proxy enroll --core-url https://delbert.example.com:8443 --ca-file ca.pem --psk <key> --site <site>
-# the site's NATS from deploy/dev/nats-site.conf, then:
+# the site's NATS: INSTALL-LINUX.md "The proxy" (also how it follows certificate renewals), then:
 sudoedit /etc/delbert/proxy.env
 sudo systemctl enable --now delbert-proxy
 ```
@@ -349,6 +363,7 @@ State on 2026-11-15. "CI" means the workflow on `main` (run 19, all jobs green);
 | Agent as a systemd service | by hand on systemd 257 (Debian, in a privileged container) with a `.deb` of the same content: `install-agent.sh --package`, `service`, upgrade, removal, remediation with rollback. **Not run:** an RPM host, the download path of `install-agent.sh` (needs a release) |
 | Helm chart | CI: `helm lint`, two `helm template` variants, and a real install on single-node K3s 1.31 (`deploy/helm/test-on-k3s.sh`): every pod ready (Core, NATS, PostgreSQL, web UI), API through the LoadBalancer Service, an agent enrolled from outside the cluster, `helm upgrade` keeping passwords, audit chain and agent. **Not run:** an external PostgreSQL, the web ingress, a multi-node cluster |
 | Windows agent, service, MSI, aliases | CI on Windows Server 2022: unit tests of the portable crates, the smoke test (files, a real service, the agent's own service, the three command names), the MSI installed and removed. **Not run:** an enrollment against a Core, `install-agent.ps1`, Windows 11 |
+| Core, proxy, web UI and agents from the `.deb` packages on systemd | run on 2026-12-24 with the playbook of [LAB.md](LAB.md): Debian 13 and Ubuntu 24.04 as privileged systemd containers. **Not run:** real virtual or physical machines, RPM hosts, arm64 |
 | Package signing | key generator run by hand; CI signs the packages with a throw-away key and verifies them (deb with gpg, rpm with `rpm -K`, then installs without `--nosignature`): **first run pending** |
 | Release workflow | **never run** (no tag pushed); MSI unsigned |
 
@@ -359,6 +374,7 @@ State on 2026-11-15. "CI" means the workflow on `main` (run 19, all jobs green);
 - Policies do not arrive: the agents list shows `effective_version` against `reported_version`; check the agent's journal (Windows: `C:\ProgramData\Delbert\logs\agent.log`) and that NATS is reachable at `nats.public_url`.
 - Every login or agent is refused after a NATS change: the callout issuer public key in NATS must match `nats-issuer.seed` of the Core.
 - "multi-factor authentication is required": administrators must enroll MFA before using the API (`POST /v1/me/mfa/enroll`, or the profile page of the UI).
+- "permission denied to create role" at the Core's first start: [PostgreSQL](#postgresql-when-you-bring-your-own).
 - Disk usage while building: use `CARGO_INCREMENTAL=0` and a named target volume ([TESTING.md](TESTING.md)).
 
 ## Known limits

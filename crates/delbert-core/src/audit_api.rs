@@ -125,7 +125,7 @@ async fn resolve(st: &AppState, user: &CurrentUser, permission: &str, q: AuditQu
     Ok(Filter { scope, tenant, q })
 }
 
-fn select<'a>(f: &'a Filter) -> QueryBuilder<'a, Postgres> {
+fn select(f: &Filter) -> QueryBuilder<Postgres> {
     let mut qb = QueryBuilder::new(
         "SELECT e.seq, (EXTRACT(EPOCH FROM e.occurred_at) * 1000000)::bigint, e.tenant_id, t.name, e.actor, e.action, e.target, e.outcome, e.details, e.prev_hash, e.hash \
          FROM audit_events e LEFT JOIN tenants t ON t.id = e.tenant_id WHERE true",

@@ -27,6 +27,15 @@ Nothing else should start before this: every later phase builds on installers an
 | 0.4b | **Written 2026-11-15**, CI run pending: packages signed with `PACKAGE_SIGNING_KEY`, or with a per-release staging key when it is not set; `packaging/generate-signing-key.sh` makes the real key. Sign the RPM and DEB packages in the release workflow (found by CI: Fedora's rpm refuses unsigned packages; the scripts pass `--nosignature` until then) | M | a signing key as a repository secret | `rpm -K` passes on a released package; `--nosignature` removed |
 | 0.5 | Tag `v0.1.0`; check each artifact (images and signatures, chart, packages, MSI, `SHA256SUMS`, `install-agent.sh` download path) | S-M | 0.1 to 0.4; repository variable `PACKAGE_MAINTAINER` | a host installed from the published artifacts only |
 
+Added by the review of 2026-12-24 ([REVIEW.md](REVIEW.md)), to do **before 0.5**:
+
+| # | Step | Size | Done when |
+|---|------|------|-----------|
+| 0.6 | **Mostly done 2026-12-24.** Rust side complete. Left: `npm audit` in CI, DOMPurify inside Monaco | S-M | `audit` green on `main` |
+| 0.7 | Migration 5 without `CREATEROLE` when `delbert_app` exists (it changes an applied migration: plan the checksum) | S | first start with the roles of [install.md](install.md) and no `CREATEROLE` |
+| 0.8 | Decide `ProtectHome` in the agent unit | S | `create_home: true` works from the package, or is refused with a clear message |
+| 0.9 | Web archive in the release workflow; the lab in CI | M | a green job that runs `deploy/lab/site.yml` |
+
 ## Phase 1 - Close the safety gaps (before anybody else runs it)
 
 Each item is a place where today's behaviour is weaker than what the design promises.

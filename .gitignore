@@ -6,3 +6,6 @@
 /_GRAPHICS_/
 deploy/container/.env
 deploy/container/ca.pem
+
+# Build output (packaging/build-packages.sh, deploy/lab/build.sh)
+/dist/

@@ -16,6 +16,14 @@ use crate::{
     canonical::{self, CanonError},
 };
 
+/// A new Ed25519 key from the randomness of the operating system.
+pub fn new_signing_key() -> SigningKey {
+    use rand_core::{OsRng, RngCore};
+    let mut seed = [0u8; 32];
+    OsRng.fill_bytes(&mut seed);
+    SigningKey::from_bytes(&seed)
+}
+
 const TYP: &str = "delbert-policy+json";
 /// Tolerated clock difference between Core and agent.
 const SKEW_SECS: i64 = 300;
@@ -211,7 +219,6 @@ impl Verifier {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand_core::OsRng;
 
     fn policy() -> EffectivePolicy {
         let yaml = "apiVersion: delbert/v1\nkind: Policy\nmetadata: { name: p, tenant: t1 }\nspec:\n  resources:\n    - id: a\n      file: { path: /etc/a, mode: \"0644\" }\n";
@@ -233,7 +240,7 @@ mod tests {
     }
 
     fn setup() -> (Signer, Verifier) {
-        let key = SigningKey::generate(&mut OsRng);
+        let key = new_signing_key();
         let mut v = Verifier::default();
         v.add_key("k1", &B64.encode(key.verifying_key().to_bytes())).unwrap();
         (Signer::new(key, "k1"), v)
@@ -272,7 +279,7 @@ mod tests {
         let forged = format!("{none}.{}.", parts[1]);
         assert!(matches!(other.verify(&forged, &expect(1_500), |_| None), Err(VerifyError::Header)));
 
-        let unknown = Signer::new(SigningKey::generate(&mut OsRng), "other").sign(&policy()).unwrap();
+        let unknown = Signer::new(new_signing_key(), "other").sign(&policy()).unwrap();
         assert!(matches!(other.verify(&unknown, &expect(1_500), |_| None), Err(VerifyError::UnknownKey(_))));
     }
 
@@ -298,7 +305,7 @@ mod tests {
 
     #[test]
     fn trusted_keys_file_is_parsed() {
-        let key = SigningKey::generate(&mut OsRng);
+        let key = new_signing_key();
         let line = format!("# comment\n\nk1 {}\n", B64.encode(key.verifying_key().to_bytes()));
         let v = Verifier::from_trusted_keys(&line).unwrap();
         let token = Signer::new(key, "k1").sign(&policy()).unwrap();
@@ -310,7 +317,7 @@ mod tests {
     #[test]
     fn signing_key_rotation_end_to_end() {
         use crate::trust::{self, TrustUpdate, TrustedKey};
-        let (k1, k2) = (SigningKey::generate(&mut OsRng), SigningKey::generate(&mut OsRng));
+        let (k1, k2) = (new_signing_key(), new_signing_key());
         let pubkey = |k: &SigningKey| B64.encode(k.verifying_key().to_bytes());
         let (s1, s2) = (Signer::new(k1.clone(), "k1"), Signer::new(k2.clone(), "k2"));
         let mut file = format!("k1 {}\n", pubkey(&k1));
@@ -340,12 +347,12 @@ mod tests {
         assert!(matches!(check(&file, &s1.sign(&policy()).unwrap()), Err(VerifyError::UnknownKey(_))), "the retired key no longer works");
 
         // An update inside a policy signed by an untrusted key never gets that far: the signature fails first.
-        let rogue = Signer::new(SigningKey::generate(&mut OsRng), "k2");
+        let rogue = Signer::new(new_signing_key(), "k2");
         assert!(matches!(check(&file, &rogue.sign(&announce).unwrap()), Err(VerifyError::Signature)));
     }
     #[test]
     fn issue_time_can_be_read_from_any_token_before_verifying_it() {
-        let signer = Signer::new(SigningKey::generate(&mut OsRng), "k1");
+        let signer = Signer::new(new_signing_key(), "k1");
         // Different contents give payloads of every length modulo 4 and with '-' and '_' in
         // them: the encoding is base64url without padding, not the standard alphabet.
         for (i, name) in ["p", "pp", "ppp", "p\u{3ff}~\u{3fe}?"].into_iter().enumerate() {

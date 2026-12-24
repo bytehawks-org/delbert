@@ -1,0 +1,18 @@
+# A complete Delbert test stack on four Linux machines: Core, branch-office proxy and two agents
+# that run nginx and MySQL. Guide: docs/LAB.md. Safe to run again (it converges).
+#
+#   ansible-playbook -i inventory.yml site.yml
+#
+# One playbook per stage, each can be run alone once the previous ones have:
+- name: Prepare the machines
+  ansible.builtin.import_playbook: playbooks/00-machines.yml  # checks, names, base packages
+- name: Control plane
+  ansible.builtin.import_playbook: playbooks/10-core.yml  # PostgreSQL, NATS, keys, Core, web UI
+- name: Branch office
+  ansible.builtin.import_playbook: playbooks/20-proxy.yml  # site NATS and proxy
+- name: Content
+  ansible.builtin.import_playbook: playbooks/30-content.yml  # tenant, secret, variables, artifacts, policies
+- name: Agents
+  ansible.builtin.import_playbook: playbooks/40-agents.yml  # packages, enrollment
+- name: Verification
+  ansible.builtin.import_playbook: playbooks/50-verify.yml  # proves that it works

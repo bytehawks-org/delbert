@@ -1,0 +1,85 @@
+# Stage 4: the agents. Each one gets a key that is valid for its own name only, once, and enrolls
+# against the Core or against the proxy of its site (`delbert_via_proxy` in the inventory).
+- name: Agents
+  hosts: agents
+  gather_facts: true
+  vars:
+    deb_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts.architecture] }}"
+    endpoint: "{{ proxy_url if delbert_via_proxy | bool else core_url }}"
+    package: "/var/cache/delbert/delbert-agent_{{ delbert_version }}_{{ deb_arch }}.deb"
+  handlers:
+    - name: Restart the agent
+      ansible.builtin.systemd_service: { name: delbert-agent, state: restarted }
+
+  tasks:
+    - name: Copy the agent package
+      ansible.builtin.copy:
+        src: "{{ delbert_dist }}/{{ package | basename }}"
+        dest: "{{ package }}"
+        mode: "0644"
+
+    - name: Install the agent package
+      ansible.builtin.apt: { deb: "{{ package }}" }
+
+    - name: CA certificate
+      ansible.builtin.copy: { src: "{{ lab_credentials }}/ca.pem", dest: /etc/delbert/ca.pem, mode: "0644" }
+
+    # The agent runs programs named by a policy only if the host itself allows them: the lab's
+    # script creates the database (content/policies/mysql.yaml), so only group "db" allows it.
+    - name: Settings of the agent
+      ansible.builtin.lineinfile:
+        path: /etc/delbert/agent.env
+        regexp: "^{{ item.key }}="
+        line: "{{ item.key }}={{ item.value }}"
+      loop:
+        - { key: DELBERT_CORE_URL, value: "{{ endpoint }}" }
+        - { key: DELBERT_CA_FILE, value: /etc/delbert/ca.pem }
+        - { key: DELBERT_AGENT_ID, value: "{{ inventory_hostname }}" }
+        - { key: DELBERT_INTERVAL_SECS, value: "{{ lab_agent_interval }}" }
+        - { key: DELBERT_COMMAND_ALLOW, value: "{{ '/usr/local/sbin/shop-db' if delbert_group == 'db' else '' }}" }
+      notify: Restart the agent
+
+    # --- enrollment, once -----------------------------------------------------------------------------
+    - name: Look for the identity of the agent
+      ansible.builtin.stat: { path: /var/lib/delbert/identity/meta.json }
+      register: agent_identity
+
+    - name: Enroll the agent
+      when: not agent_identity.stat.exists
+      block:
+        # From the control plane: an agent behind the proxy has no business with the Core.
+        - name: Log in to the Core
+          ansible.builtin.include_tasks:
+            file: ../tasks/login.yml
+            apply: { delegate_to: "{{ groups['core'][0] }}" }
+
+        - name: Create a one-time enrollment key bound to this name
+          ansible.builtin.uri:
+            url: "{{ core_url }}/v1/tenants/{{ lab_tenant }}/enrollment-keys"
+            method: POST
+            ca_path: /etc/delbert/ca.pem
+            headers: "{{ api_headers }}"
+            body_format: json
+            body: { agent_name: "{{ inventory_hostname }}", groups: ["{{ delbert_group }}"], max_uses: 1, ttl_hours: 1 }
+            status_code: 201
+          delegate_to: "{{ groups['core'][0] }}"
+          register: key
+          changed_when: true
+          no_log: true
+
+        # In the environment of one command: the key is never written to the host.
+        - name: Enroll
+          ansible.builtin.command: delbert-agent enroll
+          environment:
+            DELBERT_CORE_URL: "{{ endpoint }}"
+            DELBERT_CA_FILE: /etc/delbert/ca.pem
+            DELBERT_AGENT_ID: "{{ inventory_hostname }}"
+            DELBERT_ENROLL_PSK: "{{ key.json.key }}"
+          changed_when: true
+
+    # One (re)start, not a start and a restart: a cycle that is installing packages is not cut.
+    - name: The agent runs with its settings
+      ansible.builtin.meta: flush_handlers
+
+    - name: Start the agent
+      ansible.builtin.systemd_service: { name: delbert-agent, state: started, enabled: true, daemon_reload: true }

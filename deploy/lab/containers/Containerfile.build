@@ -1,0 +1,15 @@
+# Everything deploy/lab/build.sh needs, so that the workstation needs only a container engine.
+ARG BASE=docker.io/library/rust:1-trixie
+FROM docker.io/library/node:22-trixie-slim AS node
+FROM ${BASE}
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends golang-go python3-venv \
+ && rm -rf /var/lib/apt/lists/* \
+ && python3 -m venv /opt/zig && /opt/zig/bin/pip install --quiet cargo-zigbuild ziglang \
+ && GOBIN=/usr/local/bin go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.1 \
+ && rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+ENV PATH="/opt/zig/bin:${PATH}"

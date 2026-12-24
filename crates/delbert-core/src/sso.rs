@@ -176,7 +176,7 @@ async fn set_mappings(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, provider: 
 #[utoipa::path(get, path = "/v1/sso/providers", tag = "sso", security(("bearer" = [])), responses((status = 200, body = Vec<ProviderOut>)))]
 pub async fn list_providers(State(st): State<AppState>, Authn(user): Authn) -> ApiResult<Json<Vec<ProviderOut>>> {
     user.require_global("sso:read")?;
-    let rows: Vec<ProviderRow> = sqlx::query_as(&format!("SELECT {COLUMNS} FROM sso_providers ORDER BY name")).fetch_all(&st.pool).await?;
+    let rows: Vec<ProviderRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM sso_providers ORDER BY name"))).fetch_all(&st.pool).await?;
     let mut out = Vec::new();
     for r in rows {
         out.push(provider_out(&st, r).await?);
@@ -187,7 +187,7 @@ pub async fn list_providers(State(st): State<AppState>, Authn(user): Authn) -> A
 #[utoipa::path(get, path = "/v1/sso/providers/{name}", tag = "sso", security(("bearer" = [])), params(("name" = String, Path)), responses((status = 200, body = ProviderOut), (status = 404)))]
 pub async fn get_provider(State(st): State<AppState>, Authn(user): Authn, Path(name): Path<String>) -> ApiResult<Json<ProviderOut>> {
     user.require_global("sso:read")?;
-    let r: Option<ProviderRow> = sqlx::query_as(&format!("SELECT {COLUMNS} FROM sso_providers WHERE name = $1")).bind(&name).fetch_optional(&st.pool).await?;
+    let r: Option<ProviderRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM sso_providers WHERE name = $1"))).bind(&name).fetch_optional(&st.pool).await?;
     Ok(Json(provider_out(&st, r.ok_or_else(|| err(StatusCode::NOT_FOUND, "provider not found"))?).await?))
 }
 
@@ -222,7 +222,7 @@ pub async fn create_provider(State(st): State<AppState>, Authn(user): Authn, Jso
     set_mappings(&mut tx, id, &body.mappings).await?;
     audit::append(&mut tx, &NewEvent { tenant_id: None, actor: &user.username, action: "sso.create", target: Some(&body.name), outcome: "ok", details: json!({ "issuer": body.issuer, "mappings": body.mappings.len() }) }).await?;
     tx.commit().await?;
-    let r: ProviderRow = sqlx::query_as(&format!("SELECT {COLUMNS} FROM sso_providers WHERE id = $1")).bind(id).fetch_one(&st.pool).await?;
+    let r: ProviderRow = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM sso_providers WHERE id = $1"))).bind(id).fetch_one(&st.pool).await?;
     Ok((StatusCode::CREATED, Json(provider_out(&st, r).await?)))
 }
 
@@ -306,7 +306,7 @@ pub async fn public_providers(State(st): State<AppState>) -> ApiResult<Json<Vec<
 }
 
 async fn load_provider(st: &AppState, name: &str, must_be_enabled: bool) -> ApiResult<ProviderRow> {
-    let r: Option<ProviderRow> = sqlx::query_as(&format!("SELECT {COLUMNS} FROM sso_providers WHERE name = $1")).bind(name).fetch_optional(&st.pool).await?;
+    let r: Option<ProviderRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM sso_providers WHERE name = $1"))).bind(name).fetch_optional(&st.pool).await?;
     r.filter(|p| p.enabled || !must_be_enabled).ok_or_else(|| err(StatusCode::NOT_FOUND, "provider not found"))
 }
 

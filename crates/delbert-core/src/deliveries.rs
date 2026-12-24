@@ -119,9 +119,9 @@ pub async fn list(
     Path(tenant): Path<String>,
 ) -> ApiResult<Json<Vec<DeliveryOut>>> {
     let tid = user.tenant(&st.pool, &tenant, "policies:read").await?;
-    let rows: Vec<Row> = sqlx::query_as(&format!(
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM deliveries WHERE tenant_id = $1 ORDER BY name"
-    ))
+    )))
     .bind(tid)
     .fetch_all(&st.pool)
     .await?;
@@ -136,9 +136,9 @@ pub async fn get(
     Path((tenant, name)): Path<(String, String)>,
 ) -> ApiResult<Json<DeliveryOut>> {
     let tid = user.tenant(&st.pool, &tenant, "policies:read").await?;
-    let row: Option<Row> = sqlx::query_as(&format!(
+    let row: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM deliveries WHERE tenant_id = $1 AND name = $2"
-    ))
+    )))
     .bind(tid)
     .bind(&name)
     .fetch_optional(&st.pool)

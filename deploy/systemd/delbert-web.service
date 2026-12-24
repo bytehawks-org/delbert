@@ -1,0 +1,33 @@
+# Delbert web UI on a Linux host without containers (docs/install.md "The web UI without
+# containers"). Needs Node.js 20.9 or later and the archive delbert-web-<version>.tar.gz
+# unpacked in /opt/delbert-web. It speaks plain HTTP: put a TLS reverse proxy in front of it.
+[Unit]
+Description=Delbert web UI
+Documentation=https://github.com/bytehawks-org/delbert
+After=network-online.target delbert-core.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=true
+WorkingDirectory=/opt/delbert-web
+EnvironmentFile=/etc/delbert/web.env
+Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
