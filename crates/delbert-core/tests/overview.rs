@@ -21,7 +21,7 @@ async fn the_overview_counts_the_fleet_and_respects_tenant_scope(pool: PgPool) {
     let report = |name: &'static str, compliant: bool, age: &'static str| {
         let pool = pool.clone();
         async move {
-            sqlx::query(&format!("INSERT INTO agent_reports (agent_id, version, compliant, report, received_at) SELECT id, 1, $2, '{{}}', now() - interval '{age}' FROM agents WHERE name = $1"))
+            sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO agent_reports (agent_id, version, compliant, report, received_at) SELECT id, 1, $2, '{{}}', now() - interval '{age}' FROM agents WHERE name = $1")))
                 .bind(name)
                 .bind(compliant)
                 .execute(&pool)

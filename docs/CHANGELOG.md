@@ -2,7 +2,9 @@
 
 ## 2026-12-24
 
-- **Dependencies with known vulnerabilities updated:** `serde_json` 1.0.157, `url` 2.5.9, `kube` 4.2.1, `rustix`, `serde`, `utoipa` 6 with `utoipa-swagger-ui` 10 (`zip` 9; its exceptions left `.cargo/audit.toml`); `next` 16.5.3, `monaco-editor` 0.58.0, `semver`. 267 Rust tests pass; the OpenAPI document keeps the same paths, schemas and status codes; the web e2e tests give the same results as before the update. What is left: [REVIEW.md](REVIEW.md) 1 and 2.
+- **Dependencies with known vulnerabilities updated:** `serde_json` 1.0.157, `url` 2.5.9, `kube` 4.2.1, `rustix`, `serde`, `utoipa` 6 with `utoipa-swagger-ui` 10 (`zip` 9; its exceptions left `.cargo/audit.toml`); `next` 16.5.3, `monaco-editor` 0.58.0, `semver`. 267 Rust tests pass; the OpenAPI document keeps the same paths, schemas and status codes; the web e2e tests give the same results as before the update. What is left: [REVIEW.md](REVIEW.md) 2.
+- **Major updates:** `ed25519-dalek` 3, `nkeys` 0.6, `age` 0.13, `sqlx` 0.9 (Rust 1.94 or later to build), `async-nats` 0.53 with only the features in use. No format changed. Upgrade run in the lab on the same data: Core and proxy first with the old agents still running (a rotated secret arrived), then the agents.
+- **Lab:** upgrading the web UI restarts it before it is checked.
 - **The lab** ([LAB.md](LAB.md), `deploy/lab/`): an Ansible playbook that installs Core, proxy and two agents (nginx, MySQL) from the packages, on systemd containers or on real machines, and verifies them.
 - **Step-by-step guides:** [INSTALL-CONTAINERS.md](INSTALL-CONTAINERS.md) and [INSTALL-LINUX.md](INSTALL-LINUX.md); [install.md](install.md) stays the reference.
 - **Project review** ([REVIEW.md](REVIEW.md)): ten findings, among them vulnerable dependencies and a first start that fails on your own PostgreSQL (documented: the owner needs `CREATEROLE` once).

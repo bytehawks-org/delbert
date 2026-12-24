@@ -108,6 +108,8 @@ systemctl daemon-reload && systemctl enable --now delbert-web
 curl -I http://127.0.0.1:3000/login              # 200
 ```
 
+**Upgrade:** `systemctl stop delbert-web`, empty `/opt/delbert-web`, unpack the new archive, `systemctl start delbert-web`. A running server does not survive the replacement of its files.
+
 Publish it with a TLS reverse proxy ([example](INSTALL-CONTAINERS.md#a3-publish-the-web-ui)). Log in as `admin`, **change the password, enable MFA**, then work through the [hardening checklist](install.md#the-cores-settings-and-first-start).
 
 ## 5. Agents

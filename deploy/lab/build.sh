@@ -54,5 +54,5 @@ tar -C web --exclude=./node_modules --exclude=./.next -cf - . | tar -C "$WORK" -
     cp -r .next/static .next/standalone/.next/static
     cp -r public .next/standalone/public
 )
-tar -C "$WORK/.next/standalone" --owner=0 --group=0 -czf "dist/delbert-web-$VERSION.tar.gz" .
+tar -C "$WORK/.next/standalone" --owner=0 --group=0 --mode=u=rwX,go=rX -czf "dist/delbert-web-$VERSION.tar.gz" .
 ls -l dist

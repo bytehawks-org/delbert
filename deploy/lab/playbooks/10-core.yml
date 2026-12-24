@@ -187,6 +187,12 @@
           ansible.builtin.copy: { src: "{{ lab_dir }}/../systemd/delbert-web.service", dest: /etc/systemd/system/delbert-web.service, mode: "0644" }
           notify: Restart the web UI
 
+  # After the handlers: an upgrade replaces the files of a running server, which must restart
+  # before it is asked anything.
+  post_tasks:
+    - name: Web UI is up
+      when: lab_web_enabled | bool
+      block:
         - name: Start the web UI
           ansible.builtin.systemd_service: { name: delbert-web, state: started, enabled: true, daemon_reload: true }
 

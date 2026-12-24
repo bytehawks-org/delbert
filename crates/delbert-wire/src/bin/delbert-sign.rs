@@ -11,7 +11,6 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use clap::{Parser, Subcommand};
 use delbert_wire::{EffectivePolicy, SCHEMA, Signer};
 use ed25519_dalek::SigningKey;
-use rand_core::OsRng;
 
 #[derive(Parser)]
 #[command(name = "delbert-sign", version, about = "Delbert policy signing tool")]
@@ -64,7 +63,7 @@ fn now() -> i64 {
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Cmd::Keygen { kid, dir } => {
-            let key = SigningKey::generate(&mut OsRng);
+            let key = delbert_wire::jws::new_signing_key();
             let (private, public) = (dir.join(format!("{kid}.key")), dir.join(format!("{kid}.pub")));
             if private.exists() || public.exists() {
                 bail!("refusing to overwrite an existing key");

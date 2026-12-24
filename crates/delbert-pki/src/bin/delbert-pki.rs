@@ -144,7 +144,7 @@ fn main() -> anyhow::Result<()> {
             }
             // Same format as `delbert-sign keygen k1`.
             if missing("k1.key") && missing("k1.pub") {
-                let signing = ed25519_dalek::SigningKey::generate(&mut rand_core::OsRng);
+                let signing = delbert_wire::jws::new_signing_key();
                 write(&cli.dir.join("k1.key"), &B64.encode(signing.to_bytes()), true)?;
                 write(&cli.dir.join("k1.pub"), &B64.encode(signing.verifying_key().to_bytes()), false)?;
             }
